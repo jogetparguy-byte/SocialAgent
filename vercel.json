@@ -1,0 +1,16 @@
+{
+  "$schema":"https://openapi.vercel.sh/vercel.json",
+  "framework":null,
+  "regions":["sin1"],
+  "functions":{"api/index.mjs":{"maxDuration":300,"excludeFiles":"{data,fixtures,graphify-out,mockup,skills,supabase}/**"}},
+  "rewrites":[{"source":"/(.*)","destination":"/api/index"}],
+  "headers":[{"source":"/(.*)","headers":[
+    {"key":"X-Content-Type-Options","value":"nosniff"},
+    {"key":"Referrer-Policy","value":"no-referrer"},
+    {"key":"Content-Security-Policy","value":"default-src 'self'; connect-src 'self' https://wwmbxhmwbawpfgdbxlim.supabase.co; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; img-src 'self' data: blob: https://wwmbxhmwbawpfgdbxlim.supabase.co; media-src 'self' blob: https://wwmbxhmwbawpfgdbxlim.supabase.co; style-src 'self' 'unsafe-inline'; form-action 'self'"}
+  ]}],
+  "crons":[
+    {"path":"/api/cron/tick","schedule":"* * * * *"},
+    {"path":"/api/cron/maintenance","schedule":"15 19 * * *"}
+  ]
+}

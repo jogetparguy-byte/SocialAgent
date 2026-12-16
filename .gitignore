@@ -1,0 +1,32 @@
+.env*
+!.env.example
+data/
+node_modules/
+*.sqlite*
+.vercel/
+
+# Local credentials, exports and generated files
+*.pem
+*.key
+*.p12
+*client_secret*.json
+google-client.json
+*.db
+*.db-*
+*.log
+*.zip
+.DS_Store
+coverage/
+graphify-out/
+supabase/.temp/
+supabase/.branches/
+
+# Local design references and prototype tooling
+/Desktop.png
+/Mobile.png
+/SocialAgent.html
+/mockup/
+/skills/
+/Pelan.md
+/build.mjs
+/landscape.mjs

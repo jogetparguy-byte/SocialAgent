@@ -1,0 +1,503 @@
+
+const $ = s => document.querySelector(s)
+const app = $('#app'), modal = $('#modal'), toast = $('#toast')
+let state, page, busy=false, toastTimer, loginMode='login', tab='pending', month=new Date()
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+const icon = name => `<svg aria-hidden="true" fill="currentColor"><use href="/icons.svg#${name}"></use></svg>`
+const img = (name,alt='') => `<img src="/assets/${name}.svg" alt="${esc(alt)}">`
+const brand = `<div class="brand">${img('logo')}SocialAgent</div>`
+const logo = name => /^(youtube|instagram|linkedin|tiktok|x|facebook|threads|bluesky|reddit|pinterest)$/.test(name) ? img(name,name) : icon(name==='sandbox'?'flask':'link')
+const agent = name => /claude/i.test(name)?img('claude-color'):/codex/i.test(name)?img('codex-color'):icon('robot')
+const account = id => state.accounts.find(a=>a.id===id)
+const provider = id => state.providers.find(p=>p.id===id)
+const has = (a,f) => provider(a.provider)?.capabilities.includes(f)
+const acctName = id => account(id)?.name || 'Disconnected account'
+const label = id => `${provider(account(id)?.provider)?.name || ''} ${acctName(id)}`
+const draft = id => state.drafts.find(d=>d.id===id)
+const byStatus = status => state.drafts.filter(d=>d.status===status)
+const date = v => v ? new Date(v).toLocaleString('en',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}) : ''
+const local = v => {const d=new Date(v);return new Date(d-d.getTimezoneOffset()*60000).toISOString().slice(0,16)}
+const action = (doWhat,text,cls='review',id='',title='') => `<button type="button" data-action="${doWhat}" data-id="${esc(id)}" class="${cls}" ${title?`aria-label="${esc(title)}" title="${esc(title)}"`:''}>${text}</button>`
+const link = (to,text,cls='text') => `<a href="#${to}" class="${cls}">${text}</a>`
+const more = (to,text='View all') => link(to,`${text}${icon('arrow-right')}`)
+const empty = (msg,next='') => `<div class="empty">${msg}${next}</div>`
+const panel = (title,content,extra='',cls='') => `<section class="panel ${cls}"><h2>${title}${extra}</h2>${content}</section>`
+const submit = (text,cls='primary') => `<button type="submit" class="${cls}">${text}</button>`
+const err = '<p class="error" role="alert" hidden></p>'
+const input = (key,title,opts='') => `<label>${title}<input name="${key}" ${opts}></label>`
+const confirmBtn = (label,kind='primary') => `${err}<div class="buttons">${action('close','Back')}${submit(label,kind)}</div>`
+const option = (value,label,active=false) => `<option value="${esc(value)}"${active?' selected':''}>${esc(label)}</option>`
+
+function notify(msg){
+  clearTimeout(toastTimer)
+  toast.textContent=msg
+  toast.hidden=false
+  toastTimer=setTimeout(()=>toast.hidden=true,5000)
+}
+function show(title,content){
+  modal.innerHTML=`<div class="title"><h2 id="modal-title">${esc(title)}</h2>${action('close',icon('x'),'tool','','Close')}</div>${content}`
+  if(!modal.open)modal.showModal()
+  modal.scrollTop=0
+}
+modal.addEventListener('close',()=>{if(!modal.open)modal.replaceChildren()})
+async function api(endpoint,body,upload=false){
+  if(upload&&state?.directUpload){
+    const {id,url}=await api('upload-start',{name:body.name,size:body.size,mime:body.type})
+    const result=await fetch(url,{method:'PUT',headers:{'Content-Type':body.type},body})
+    if(!result.ok)throw Error('Upload failed. Check file size and format.')
+    return api('upload-finish',{id})
+  }
+  const response=await fetch(`/api/${endpoint}`,body===undefined?{}:{
+    method:'POST', headers:upload?{'Content-Type':body.type,'X-Filename':encodeURIComponent(body.name)}:{'Content-Type':'application/json'},
+    body:upload?body:JSON.stringify(body)
+  })
+  const data=await response.json().catch(()=>null)
+  if(response.status===401 && state){state=null; modal.close(); render()}
+  if(!response.ok||!data)throw Object.assign(new Error(data?.error||`Request failed (${response.status})`),{status:response.status})
+  return data
+}
+async function refresh(){
+  try{state=await api('state')}
+  catch(e){if(e.status!==401)throw e; state=null}
+  render()
+}
+function auth(){
+  const signup=loginMode==='signup'
+  return `<main class="auth"><section>${brand}
+    <div class="auth-art">${img('sky')}</div>
+    <form data-form="${loginMode}">
+      <h1>${signup?'Create your account':'Welcome back'}</h1>
+      <p>Review posts from your AI agents and manage your channels.</p>
+      ${action('google-login','Continue with Google','review google-signin')}
+      <div class="auth-divider">or use email</div>
+      ${signup?input('name','Name','required autocomplete="name" maxlength="80"'):''}
+      ${input('email','Email','required type="email" autocomplete="email"')}
+      ${input('password','Password','required type="password" autocomplete="'+(signup?'new':'current')+'-password"'+(signup?' minlength="10" placeholder="At least 10 characters"':''))}
+      <small>We store your profile, registration date and successful sign-in times and methods for account management and usage analytics.</small>
+      ${err}${submit(signup?'Create account':'Sign in')}
+      ${['127.0.0.1','localhost','[::1]'].includes(location.hostname)?action('demo',`${icon('flask')}Try sandbox`):''}
+      <p class="center">${signup?'Already registered?':'New to SocialAgent?'} ${action(signup?'login':'signup',signup?'Sign in':'Create account','text')}</p>
+    </form></section></main>`
+}
+const routes = {
+  overview:['squares-four','Overview'], approvals:['checks','Approvals'],calendar:['calendar-blank','Calendar'],
+  inbox:['chat-circle-dots','Inbox'], analytics:['chart-bar','Analytics'],
+  agents:['robot','AI agents'],channels:['link','Channels'],mcp:['terminal-window','MCP setup'],
+  activity:['pulse','Activity'],guide:['book-open','Documentation'],settings:['gear','Settings']
+}
+function navigation(){
+  const items=Object.entries(routes).map(([p,[i,n]])=>link(p,`${icon(i)}${n}${p==='approvals'&&byStatus('pending').length?`<b>${byStatus('pending').length}</b>`:''}`,`nav ${page===p?'selected':''}`))
+  const project=state.projects.find(p=>p.id===state.projectId)
+  return `${brand}
+    ${action('projects',`<span class="orbit">◒</span><span class="truncate">${esc(project?.name)}</span>${icon('caret-up-down')}`,'workspace')}
+    <nav>${items.slice(0,5).join('')}<h4>Connections</h4>${items.slice(5,9).join('')}</nav>
+    <footer>${items.slice(9).join('')}
+      ${action('settings',`<span class="avatar">${esc(state.user.name[0]?.toUpperCase())}</span><span class="truncate">${esc(state.user.name)}<small>${state.demo?'Sandbox':esc(state.user.plan)+' plan'}</small></span>${icon('dots-three')}`,'user')}
+    </footer>`
+}
+function render(){
+  page=Object.hasOwn(routes,location.hash.slice(1))?location.hash.slice(1):'overview'
+  document.title=`${state?routes[page][1]:'Sign in'} · SocialAgent`
+  if(!state){app.innerHTML=auth();return}
+  const body={overview,approvals,calendar,inbox:()=>report('comments'),analytics:()=>report('analytics'),channels,agents,mcp,activity,guide,settings}
+  app.innerHTML=`<aside>${navigation()}</aside>
+  <main><header>${action('menu',icon('list'),'mobile tool','','Open menu')}${action('collapse',icon('sidebar-simple'),'desktop tool','','Toggle sidebar')}
+  ${routes[page][1]}<span class="preview">${state.demo?'Sandbox':esc(state.user.plan)}</span>
+  ${action('refresh',icon('arrow-clockwise'),'tool','','Refresh')}${action('compose',icon('plus')+'New post','primary')}</header>
+  <div class="inner">${state.paused?`<div class="warning">Publishing paused ${link('settings','Settings')}</div>`:''}${body[page]()}</div></main>`
+}
+function mediaTag(m){
+  const src=`/api/media/${encodeURIComponent(m.id)}`
+  return m.mime.startsWith('video/')?`<video src="${src}" controls preload="metadata"></video>`:`<img class="preview-media" src="${src}" alt="${esc(m.name)}">`
+}
+function post(d){
+  const media=state.media.find(m=>m.id===d.mediaId)
+  const art=media?.mime?.startsWith('image/')?`<img class="art" src="/api/media/${encodeURIComponent(media.id)}" alt="">`:`<div class="art ${d.commentId?'reply-art':media?'api':'launch'}">${icon(d.commentId?'chat-circle-dots':media?'play':'paper-plane-tilt')}</div>`
+  return `<article>${art}<div class="copy">
+    <div class="targets">${d.accountIds.map(id=>logo(account(id)?.provider)).join('')} ${d.commentId?'Reply':''}</div>
+    <h3 class="truncate">${esc(d.title||d.text)}</h3>
+    <small>${agent(d.agent)}${esc(d.agent||'You')} <u>·</u> ${date(d.scheduledAt||d.createdAt)} ${d.status==='pending'?(d.scheduledAt?'· Needs approval':''):'· '+(d.status==='inbox'?'Finish in TikTok':esc(d.status))}</small>
+  </div>${action('review',d.status==='pending'?'Review':'Details','review',d.id)}</article>`
+}
+function channelRow(a,compact){
+  return `<div class="channel">${logo(a.provider)}<div class="truncate">${esc(provider(a.provider)?.name||a.provider)}<small>${esc(a.name)}</small></div>
+    ${compact?icon('check-circle'):action('disconnect','Disconnect','review',a.id)}</div>`
+}
+function activity(compact=false){
+  const logs=state.activity.slice(0,compact?3:state.activity.length)
+  return panel('Activity',logs.map(l=>`<p>${icon('pulse')}<span>${esc(l.text)}<small>${date(l.createdAt)}</small></span></p>`).join('')||empty('Actions in this project will appear here.'),compact?more('activity'):'','activity')
+}
+function overview(){
+  const pending=byStatus('pending'),scheduled=byStatus('scheduled').sort((a,b)=>Date.parse(a.scheduledAt)-Date.parse(b.scheduledAt))
+  const hour=new Date().getHours(),greet=hour<12?'morning':hour<17?'afternoon':'evening'
+  return `<section class="hero"><img src="/assets/sky.svg" fetchpriority="high" alt=""><div>
+    <h1 class="truncate">Good ${greet}, ${esc(state.user.name.split(' ')[0])}</h1>
+    <p>${pending.length?`${pending.length} ${pending.length===1?'item needs':'items need'} your approval.`:state.accounts.length?'Your approval queue is clear.':'Connect a channel to start posting.'}</p>
+    <div class="agents">${state.keys.length?state.keys.slice(0,2).map(k=>link('agents',`<span>${agent(k.name)}${esc(k.name)}</span>`,'agent-link')).join(''):link(state.accounts.length?'agents':'channels',state.accounts.length?'Set up an agent':'Connect channel','review')}</div>
+    </div></section>
+    <div class="layout"><div>
+    ${panel(`Needs approval <b>${pending.length}</b>`,pending.slice(0,3).map(post).join('')||empty('No pending items.',action('compose','Create a draft','text')),more('approvals'))}
+    ${panel('Upcoming posts',scheduled.slice(0,3).map(post).join('')||empty('Scheduled posts will appear here.'),more('calendar','Calendar'))}
+    </div><div>
+    ${panel(`Channels <b>${state.accounts.length}</b>`,state.accounts.slice(0,5).map(a=>channelRow(a,true)).join('')||empty('No channels connected.',link('channels','Choose a platform')),more('channels','Manage'))}
+    ${activity(true)}</div></div>`
+}
+
+
+function approvals(){
+  const tabs=['pending','scheduled','processing','published','inbox','failed','partial','rejected','cancelled','all']
+  return panel('Post history',`<div class="tabs">${tabs.map(t=>action('tab',`${t==='inbox'?'TikTok inbox':t} (${t==='all'?state.drafts.length:byStatus(t).length})`,tab===t?'selected':'',t)).join('')}</div>
+    ${(tab==='all'?state.drafts:byStatus(tab)).map(post).join('')||empty('No items in this view.')}`)
+}
+function calendar(){
+  const first=new Date(month.getFullYear(),month.getMonth(),1)
+  const days=new Date(month.getFullYear(),month.getMonth()+1,0).getDate()
+  const entries=state.drafts.filter(d=>d.scheduledAt&&['scheduled','pending','processing','published','inbox','partial','failed'].includes(d.status))
+  const today=local(Date.now()).slice(0,10)
+  const grid=Array.from({length:days+first.getDay()},(_,i)=>{
+    const n=i-first.getDay()+1
+    if(n<1)return '<div></div>'
+    const key=local(new Date(first.getFullYear(),first.getMonth(),n)).slice(0,10)
+    const list=entries.filter(d=>local(d.scheduledAt).startsWith(key)).sort((a,b)=>Date.parse(a.scheduledAt)-Date.parse(b.scheduledAt))
+    return `<div class="${today===key?'today':''}">${n}${list.map(d=>action('review',`${local(d.scheduledAt).slice(-5)} ${d.status==='inbox'?'TikTok inbox · ':''}<span>${esc(d.title||d.text)}</span>`,'event',d.id,`${d.status} · ${d.title||d.text}`)).join('')}</div>`
+  }).join('')
+  return panel(first.toLocaleDateString('en',{month:'long',year:'numeric'}),`<div class="grid">${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(n=>`<strong>${n}</strong>`).join('')}${grid}</div><p class="hint">Scheduled times in ${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)}. Open a post to check approval.</p>`,
+  `<div class="end">${action('month',icon('caret-left'),'tool','-1','Previous month')}${action('month',icon('caret-right'),'tool','1','Next month')}</div>`)
+}
+function channels(){
+  return panel('Connected channels',state.accounts.map(a=>channelRow(a,false)).join('')||empty('Choose a platform below.'))+
+    panel('Add a channel',state.providers.map(p=>{
+      const enabled=p.configured&&(!state.demo||p.id==='sandbox')
+      return `<div class="channel">${logo(p.id)}<div>${esc(p.name)}
+        <small>${esc(p.capabilities.join(' · '))}</small></div>${enabled?action('connect','Connect','review',p.id):link('guide',state.demo?'Sandbox only':'Setup required')}</div>`
+    }).join(''))
+}
+function compose(d={}){
+  const accounts=state.accounts.filter(a=>has(a,'post'))
+  if(!accounts.length)return show('New post',empty('Connect a publishing channel first.',link('channels','Open channels')))
+  show(d.id?'Edit draft':'New post',`<form data-form="${d.id?'edit':'draft'}" data-id="${esc(d.id)}">
+    ${accountOptions(accounts,d.accountIds)}
+    <div class="hint" id="channel-hint"></div>
+    ${input('title','Title','maxlength="100" value="'+esc(d.title)+'"')}
+    ${input('boardId','Pinterest board ID','value="'+esc(d.boardId)+'"')}
+    ${input('subreddit','Subreddit name (without r/)','value="'+esc(d.subreddit)+'"')}
+    <label>Post or description<textarea name="text" rows="4" required>${esc(d.text)}</textarea></label>
+    <label>Attachment<select name="mediaId">${option('','No attachment')}${state.media.map(m=>option(m.id,m.name,d.mediaId===m.id)).join('')}</select></label>
+    <label>Upload a new JPEG or MP4 (64 MiB max)<input type="file" name="upload" accept="image/jpeg,video/mp4"></label>
+    <label id="privacy">YouTube visibility<select name="privacy">${['private','unlisted','public'].map(v=>option(v,v,v===d.privacy)).join('')}</select></label>
+    ${input('scheduledAt','Schedule in local time (optional)',`type="datetime-local" value="${d.scheduledAt?local(d.scheduledAt):''}"`)}
+    <p>Save to review, then approve to enable automatic posting. Keep the local server running.</p>${confirmBtn(d.id?'Save changes':'Save for review')}</form>`)
+  hint()
+}
+function hint(){
+  const form=modal.querySelector('form')
+  const providers=new FormData(form).getAll('accountIds').map(id=>account(id)?.provider)
+  $('#privacy').hidden=!providers.includes('youtube')
+  form.elements.boardId.closest('label').hidden=!providers.includes('pinterest')
+  form.elements.subreddit.closest('label').hidden=!providers.includes('reddit')
+  $('#channel-hint').textContent=[
+    providers.includes('youtube')?'YouTube needs a title and MP4.':'',
+    providers.includes('instagram')?'Instagram publishes to your professional account.':'',
+    providers.includes('pinterest')?'Pinterest needs a JPEG and board ID.':'',
+    providers.includes('reddit')?'Reddit needs a title and subreddit. Text only.':'',
+    providers.includes('bluesky')?'Bluesky posts are text only.':'',
+    providers.includes('tiktok')?'TikTok receives an MP4 draft. Finish posting and enter the caption in TikTok.':'',
+    providers.some(p=>['x','facebook','linkedin'].includes(p))?'X, Facebook and LinkedIn support text only. Facebook and LinkedIn posts are public.':'',
+    providers.includes('sandbox')?'Sandbox saves posts locally.':''
+  ].filter(Boolean).join(' ')
+}
+function accountOptions(accounts,checked=[]){
+  return `<fieldset><legend>Channels</legend>${accounts.map(a=>`<label class="check"><input type="checkbox" name="accountIds" value="${esc(a.id)}" ${checked.includes(a.id)?'checked':''}>${logo(a.provider)}${esc(label(a.id))}</label>`).join('')}</fieldset>`
+}
+function review(d){
+  const media=state.media.find(m=>m.id===d.mediaId)
+  const pending=d.status==='pending'
+  const overdue=d.scheduledAt && Date.parse(d.scheduledAt)<=Date.now()
+  const results=(d.results||[]).map(r=>{
+    const url=/^https:\/\//.test(r.url)?`<a class="text" target="_blank" rel="noopener noreferrer" href="${esc(r.url)}">Open post</a>`:''
+    return `<p>${esc(acctName(r.accountId))} · ${esc(r.status)} ${esc(r.error)} ${url}<small>${esc(r.id)}</small></p>`
+  }).join('')
+  show(d.commentId?'Review reply':'Post details',`<div class="stack">
+    <p>${esc(d.agent||'You')} · ${d.status==='inbox'?'Awaiting publication in TikTok inbox':esc(d.status)} · ${date(d.createdAt)}</p>
+    ${d.commentId?`<blockquote>Reply to ${esc(d.commentText||d.commentId)}</blockquote>`:''}
+    ${d.title?`<h3>${esc(d.title)}</h3>`:''}<div class="body-text">${esc(d.text)}</div>
+    ${d.boardId?`<p>Pinterest board · ${esc(d.boardId)}</p>`:''}
+    ${d.subreddit?`<p>Reddit · r/${esc(d.subreddit)}</p>`:''}
+    ${media?mediaTag(media):d.mediaId?'<p>Attachment unavailable.</p>':''}
+    ${d.accountIds.map(id=>{
+      const p=account(id)?.provider
+      const note=p==='sandbox'?'Local simulation only':d.commentId?'Visible reply':p==='tiktok'?'Video draft only. Add caption and finish in TikTok.':p==='youtube'?'YouTube visibility · '+d.privacy:['linkedin','facebook'].includes(p)?'Public post':'Normal account audience'
+      return `<div class="destination">${logo(p)} ${esc(label(id))} ${esc(note)}</div>`
+    }).join('')}
+    <strong>${d.scheduledAt?(pending?'Requested time · ':d.status==='scheduled'?'Scheduled for ':'Delivery time · ')+date(d.scheduledAt):pending?'Send after approval':''}</strong>
+    ${pending&&d.scheduledAt?'<p class="warning">'+(overdue?'This time has passed. Approving queues delivery now. Choose Edit to set a new time.':'Waiting for approval. Approve once to post automatically at the requested time.')+'</p>':''}
+    ${state.paused&&(pending||d.status==='scheduled')?'<p>Publishing paused. Resume in Settings to allow delivery.</p>':''}
+    ${results}${err}
+    <div class="buttons">
+      ${pending?`${action('reject','Reject','danger',d.id)}
+      ${!d.commentId?action('edit','Edit','review',d.id):''}
+      ${action('approve',d.scheduledAt&&!overdue?'Approve schedule':'Approve and send','primary',d.id)}`:''}
+      ${d.status==='scheduled'?action('cancel','Cancel schedule','danger',d.id):''}
+    </div></div>`)
+  modal.dataset.reviewVersion=d.version||''
+}
+function report(kind){
+  const options=state.accounts.filter(a=>has(a,kind))
+  if(!options.length)return panel('No compatible channels',empty('Connect a channel with '+kind+' access.',link('channels','Open channels')))
+  const posts=state.drafts.flatMap(d=>(d.results||[]).filter(r=>r.id&&options.some(a=>a.id===r.accountId)&&!d.commentId).map(r=>({id:r.id,accountId:r.accountId,label:d.title||d.text})))
+  const title=kind==='comments'?'Read comments':'View analytics'
+  return panel(title,`<form class="lookup" data-form="${kind}">
+    ${posts.length?`<label>Published posts<select name="published">${option('','Enter a post ID manually')}${posts.map(p=>option(JSON.stringify([p.accountId,p.id]),acctName(p.accountId)+' · '+p.label.slice(0,55))).join('')}</select></label>`:''}
+    <label>Channel<select name="accountId">${options.map(a=>option(a.id,label(a.id))).join('')}</select></label>
+    ${input('postId','Platform post ID','required')}${submit(title)}${err}</form><div id="results"></div>`)
+}
+function resultView(kind,data,id){
+  const target=$('#results')
+  if(!target)return
+  if(kind==='comments'){
+    target.innerHTML=data.comments.map(c=>`<div class="comment"><strong>${esc(c.author||'Comment')}</strong><p>${esc(c.text)}</p>
+      <div class="buttons">${action('issue','Draft issue','text')}${has(account(id),'reply')?action('reply','Reply','review',c.id):''}</div></div>`).join('')||empty('No comments on this post.')
+  }else target.innerHTML=`<dl>${Object.entries(data.analytics).map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(typeof v==='object'?JSON.stringify(v):v)}</dd>`).join('')}</dl>`
+  target.dataset.account=id
+  target.dataset.post=$('input[name="postId"]').value
+}
+
+
+function agents(){
+  return panel('Agent keys',state.keys.map(k=>`<div class="channel">${agent(k.name)}<div>${esc(k.name)}
+    <small>${esc(k.scopes.join(' · '))}</small><small>${esc(k.accountIds.map(acctName).join(', '))}</small></div>
+    ${action('revoke','Revoke','danger',k.id)}</div>`).join('')||empty('No agents have access to this project.'),
+    action('new-key',icon('plus')+'New key','text'))+mcp()
+}
+function newKey(){
+  if(!state.accounts.length)return show('New agent key',empty('Connect a channel first.',link('channels','Open channels')))
+  show('New agent key',`<form data-form="key">
+    ${input('name','Agent name','placeholder="Codex" required maxlength="60"')}
+    ${accountOptions(state.accounts)}
+    <fieldset><legend>Permissions</legend>
+    ${[['read','Read accounts, drafts and media'],['draft','Prepare posts and replies'],['comments','Read comments'],['analytics','Read analytics']].map(([id,label])=>`<label class="check"><input type="checkbox" name="scopes" value="${id}" ${id==='read'?'checked':''}>${label}</label>`).join('')}
+    </fieldset>
+    <p>Only a person in this dashboard can approve publishing.</p>${confirmBtn('Generate key')}</form>`)
+}
+function snippet(code){
+  return `<div class="snippet"><pre>${esc(code)}</pre>${action('copy',icon('copy'),'tool','','Copy')}</div>`
+}
+function mcp(){
+  return panel('Connect an MCP client',`<div class="stack">
+    <p>Generate a separate key for each agent in ${link('agents','AI agents')}. Set SOCIALAGENT_TOKEN in your client environment. Keep it out of chats and version control.</p>
+    <h3>Endpoint</h3>${snippet(state.mcpUrl)}
+    <h3>Bash session</h3>${snippet("read -rs -p 'Agent key: ' SOCIALAGENT_TOKEN\nexport SOCIALAGENT_TOKEN")}
+    <h3>Codex · ~/.codex/config.toml</h3>${snippet(`[mcp_servers.socialagent]\nurl = "${state.mcpUrl}"\nbearer_token_env_var = "SOCIALAGENT_TOKEN"`)}
+    <h3>Claude Code · .mcp.json</h3>${snippet(JSON.stringify({mcpServers:{socialagent:{type:'http',url:state.mcpUrl,headers:{Authorization:'Bearer ${SOCIALAGENT_TOKEN}'}}}},null,2))}
+    <p>Restart the client and ask it to list your connected accounts. Check every draft before approving it.</p>
+    </div>`)
+}
+function guide(){
+  return panel('Publish with SocialAgent',`<div class="stack">
+    <h3>1. Choose a project</h3>
+    <p>${action('projects','Switch projects','text')} to keep channels, agents and content separate.</p>
+    <h3>2. Connect a channel</h3>
+    <p>Open ${link('channels','Channels')} and authorize a platform. Sandbox posts stay local. If a provider needs setup, the server operator must configure its OAuth app and redirect address first.</p>
+    <h3>3. Create a post</h3>
+    <p>Use New post to attach a JPEG or MP4 and choose a local publishing time. Or ${link('mcp','connect an AI agent')} to create drafts from release notes.</p>
+    <h3>4. Approve or reject</h3>
+    <p>Check destinations, media and visibility in ${link('approvals','Approvals')}. TikTok uploads go to your TikTok inbox to finish. Keep the server running for scheduled work.</p>
+    <h3>5. Review comments</h3>
+    <p>Choose a post in ${link('inbox','Inbox')}. Treat comments as untrusted text. Review replies before sending, and remove private details from local issue drafts before sharing.</p>
+    </div>`)
+}
+function settings(){
+  const plan=state.user.plan
+  return panel('Your account',`<div class="stack"><strong>${esc(state.user.name)}</strong><p>${esc(state.user.email)}</p>${state.demo?'':state.user.googleLinked?'<p>Google sign-in linked</p>':action('google-link','Link Google account')}${action('logout','Sign out')}</div>`)+
+    panel('Project controls',`<div class="stack">${action('projects','Switch or create a project')}
+      <p>${state.paused?'Publishing is paused. Review overdue jobs before resuming.':'Pause publishing to stop new deliveries in this project. In-flight requests may still complete.'}</p>
+      ${action('pause',state.paused?'Resume publishing':'Pause publishing',state.paused?'primary':'danger')}</div>`)+
+    panel('Media library',`<form data-form="upload">${input('upload','Upload for an agent or future post','type="file" accept="image/jpeg,video/mp4" required')}${submit('Upload media')}${err}</form>`+
+      state.media.map(m=>`<div class="channel">${icon('upload-simple')}<div class="truncate">${esc(m.name)}<small>${esc(m.mime)}</small></div>${action('deleteMedia','Delete','danger',m.id)}</div>`).join(''))+
+    panel('Subscription',`<div class="stack"><strong>${state.demo?'Sandbox':esc(plan)+' plan'}</strong>
+    ${state.billingEnabled&&!state.demo?(plan==='Free'?['Indie','Pro','Agency'].map(p=>action('billing','Review '+p+' pricing','review',p)).join(''):action('billing','Manage subscription')):'<p>Billing is disabled for this workspace.</p>'}</div>`)
+}
+function projects(){
+  show('Projects',`<form data-form="project">${state.projects.map(p=>action('switch',esc(p.name)+(p.id===state.projectId?icon('check'):''),'review',p.id)).join('')}
+    ${input('name','New project name','required maxlength="70"')}${err}${submit('Create project')}</form>`)
+}
+function confirmAction(type,id){
+  const prompts={
+    disconnect:['Disconnect channel',`Disconnect ${label(id)}? Scheduled posts for this account may fail.`],
+    revoke:['Revoke key','The agent will immediately lose access through this key.'],
+    deleteMedia:['Delete media','Permanently delete this file? Media still needed by posts cannot be removed.'],
+    cancel:['Cancel schedule','Stop this scheduled post from being sent?'],
+    reject:['Reject draft','Keep the draft in history without sending it?'],
+    pause:[state.paused?'Resume publishing':'Pause publishing',state.paused?'Overdue jobs may run immediately.':'Jobs already in progress may finish.']
+  }
+  const [title,text]=prompts[type]
+  show(title,`<form data-form="${type}" data-id="${esc(id)}"><p>${esc(text)}</p>${confirmBtn(title,'danger')}</form>`)
+}
+function respond(button,type,id){
+  const results=$('#results'), comment=button.closest('.comment').querySelector('p').textContent
+  if(type==='reply')show('Reply to comment',`<form data-form="reply"><blockquote>${esc(comment)}</blockquote>
+    <input type="hidden" name="accountId" value="${esc(results.dataset.account)}">
+    <input type="hidden" name="commentId" value="${esc(id)}">
+    <label>Response<textarea name="text" required rows="5"></textarea></label>${confirmBtn('Save for review')}</form>`)
+  else show('Draft a GitHub issue',`<div class="stack">
+    <p>Check for private details before copying. This draft stays in your browser.</p>
+    <textarea rows="9" aria-label="Issue draft">## Feedback\n${esc(comment)}\n\n## Source\n${esc(label(results.dataset.account))} · ${esc(results.dataset.post)}\n\n## Steps to reproduce\n\n## Expected behavior\n</textarea>
+    ${action('copy','Copy issue','primary')}</div>`)
+}
+async function update(operation,body){
+  const data=await api(operation,body)
+  if(data.url){location.assign(data.url);return}
+  if(operation==='key'){
+    show('Save your agent key',`<div class="stack"><p>This key is shown once. Store it securely and never paste it into chat.</p>${snippet(data.token)}${action('close','Done','primary')}</div>`)
+  }else modal.close()
+  if(['demo','login','signup','switch','project','logout'].includes(operation)){
+    toast.hidden=true
+    history.replaceState(null,'',location.pathname)
+    tab='pending'
+  }
+  if(['draft','reply','edit'].includes(operation)){
+    tab='pending'
+    history.replaceState(null,'','#approvals')
+  }
+  if(operation==='approve' && draft(body.draftId)?.scheduledAt)tab='all'
+  await refresh()
+  if(['draft','edit'].includes(operation)&&body.scheduledAt&&draft(data.id)?.status==='pending')return review(draft(data.id))
+  if(['draft','edit','reply'].includes(operation))notify('Saved for review')
+  if(operation==='approve'){
+    const d=draft(body.draftId)
+    notify(state.paused?'Approved. Publishing is paused.':d?.status==='scheduled'&&Date.parse(d.scheduledAt)>Date.now()
+      ?'Auto-post scheduled for '+date(d.scheduledAt)+'. Keep the server running.'
+      :'Approved. Check post history for delivery status.')
+  }
+}
+async function click(el){
+  const {action:type,id}=el.dataset
+  switch(type){
+    case 'close':return modal.close()
+    case 'menu':return show('Menu',`<div class="menu">${navigation()}</div>`)
+    case 'collapse':return document.body.classList.toggle('collapsed')
+    case 'projects':return projects()
+    case 'settings':modal.close();location.hash='settings';return
+    case 'login':case 'signup':loginMode=type;return render()
+    case 'refresh':return refresh()
+    case 'google-login':case 'google-link':return update(type,{})
+    case 'demo':case 'logout':loginMode='login';return update(type,{})
+    case 'connect':return update(type,{provider:id})
+    case 'billing':return update(type,id?{plan:id}:{})
+    case 'switch':return update(type,{projectId:id})
+    case 'compose':return compose()
+    case 'review':return review(draft(id))
+    case 'edit':return compose(draft(id))
+    case 'approve':{
+      const d=draft(id)
+      if(el.textContent.trim()==='Approve schedule'&&Date.parse(d.scheduledAt)<=Date.now())return review(d)
+      return update(type,{draftId:id,version:modal.dataset.reviewVersion})
+    }
+    case 'reply':case 'issue':return respond(el,type,id)
+    case 'new-key':return newKey()
+    case 'tab':tab=id;return render()
+    case 'month':month=new Date(month.getFullYear(),month.getMonth()+Number(id),1);return render()
+    case 'copy':{
+      const text=el.parentElement.querySelector('pre')?.textContent||modal.querySelector('textarea').value
+      await navigator.clipboard.writeText(text)
+      el.textContent='Copied'
+      return
+    }
+    default:return confirmAction(type,id)
+  }
+}
+async function send(form){
+  const {form:type,id}=form.dataset
+  const data=new FormData(form),body=Object.fromEntries(data)
+  if(type==='upload'){
+    await api(type,body.upload,true)
+    await refresh()
+    notify('Media uploaded')
+    return
+  }
+  if(['comments','analytics'].includes(type)){
+    delete body.published
+    const result=await api(type,body)
+    if(form.isConnected)resultView(type,result,body.accountId)
+    return
+  }
+  if(['draft','edit','key'].includes(type)){
+    body.accountIds=data.getAll('accountIds')
+    if(!body.accountIds.length)throw Error('Choose a channel.')
+  }
+  if(type==='key'){
+    body.scopes=data.getAll('scopes')
+    if(!body.scopes.length)throw Error('Choose permissions.')
+  }
+  if(['draft','edit'].includes(type)){
+    if(!body.accountIds.some(id=>account(id)?.provider==='pinterest'))delete body.boardId
+    if(!body.accountIds.some(id=>account(id)?.provider==='reddit'))delete body.subreddit
+    const file=body.upload
+    delete body.upload
+    if(body.scheduledAt)body.scheduledAt=new Date(body.scheduledAt).toISOString()
+    else delete body.scheduledAt
+    if(file?.size){
+      if(!['image/jpeg','video/mp4'].includes(file.type)||file.size>64*1024*1024)throw Error('Choose a JPEG or MP4 up to 64 MiB.')
+      body.mediaId=(await api('upload',file,true)).id
+      form.elements.upload.value=''
+      form.elements.mediaId.add(new Option(file.name,body.mediaId,true,true))
+    }
+    if(!body.mediaId)delete body.mediaId
+  }
+  if(type==='pause')body.paused=!state.paused
+  if(type==='disconnect')body.accountId=id
+  if(type==='deleteMedia')body.mediaId=id
+  if(type==='revoke')body.keyId=id
+  if(['reject','edit','cancel'].includes(type)){body.draftId=id;body.version=draft(id).version}
+  await update(type,body)
+}
+async function run(fn){
+  if(busy)return
+  busy=true
+  document.body.classList.add('busy')
+  const container=modal.open?modal:app
+  const out=container.querySelector('.error')
+  if(out)out.hidden=true
+  try{await fn()}
+  catch(e){
+    if(out?.isConnected){out.hidden=false;out.textContent=e.message}
+    else if(modal.open){const p=document.createElement('p');p.className='error';p.textContent=e.message;modal.append(p)}
+    else notify(e.message)
+  }finally{busy=false;document.body.classList.remove('busy')}
+}
+document.addEventListener('click',e=>{
+  const button=e.target.closest('button[data-action]')
+  if(button)run(()=>click(button))
+  if(e.target.closest('a[href^="#"]'))modal.close()
+})
+document.addEventListener('submit',e=>{e.preventDefault();run(()=>send(e.target))})
+document.addEventListener('change',e=>{
+  const el=e.target
+  if(el.name==='published'){
+    const [accountId,postId]=el.value?JSON.parse(el.value):[el.form.elements.accountId.value,'']
+    el.form.elements.accountId.value=accountId
+    el.form.elements.postId.value=postId
+    $('#results').replaceChildren()
+  }
+  if(['accountId','postId'].includes(el.name)){
+    if(el.form.elements.published)el.form.elements.published.value=''
+    $('#results').replaceChildren()
+  }
+  if(el.name==='accountIds'&&$('#channel-hint'))hint()
+})
+window.addEventListener('hashchange',()=>{modal.close();render();window.scrollTo(0,0)})
+modal.addEventListener('cancel',e=>{if(busy)e.preventDefault()})
+async function start(){
+  const query=new URLSearchParams(location.search)
+  if(location.search)history.replaceState(null,'',location.pathname+location.hash)
+  try{await refresh()}
+  catch(e){app.innerHTML=empty(esc(e.message),action('refresh','Try again'));return}
+  if(query.has('error'))notify(query.get('error'))
+  else if(query.has('connected'))notify(`${query.get('connected')} connected`)
+}
+start()
+setInterval(()=>{
+  if(!state||busy||document.hidden||modal.open||!['overview','calendar','approvals','activity'].includes(page))return
+  if(state.drafts.some(d=>['scheduled','processing','pending'].includes(d.status))||state.keys.length)run(refresh)
+},15000)
+

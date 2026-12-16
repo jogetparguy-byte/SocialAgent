@@ -1,0 +1,323 @@
+import {cloud,sql,transaction} from './store.mjs'
+import {throttleCloud,cleanup} from './postgres.mjs'
+import {startUpload,finishUpload,deleteMedia,signedMedia,clearUploads} from './storage.mjs'
+const clientIp=req=>process.env.VERCEL?req.headers['x-vercel-forwarded-for']||req.headers['x-real-ip']||'unknown':req.socket.remoteAddress
+import {beginGoogle,finishGoogle} from './google-login.mjs'
+import {userByGoogle} from './store.mjs'
+import {blueskyClient} from './more.mjs'
+import http from 'node:http'
+import fs from 'node:fs'
+import path from 'node:path'
+import {pipeline} from 'node:stream/promises'
+import {all,base,local,dir,save,need,get,remove,password,log,uid,digest,str,check,now,userByEmail,seal} from './store.mjs'
+import {channels,provider,allowAccount,connectSandbox,member,viewAccount,mediaList,decision,agentFor,call,recover,tick,upkeep} from './social.mjs'
+import {billing,billingEnabled,webhook} from './billing.mjs'
+import {handleMcp} from './mcp.mjs'
+const origin=new URL(base)
+const rates=new Map()
+async function throttle(key,n){
+  if(cloud)return throttleCloud(digest(key),n)
+  const minute=Math.floor(Date.now()/60000)
+  const hit=rates.get(key)
+  if(!hit||hit.minute!==minute)rates.set(key,{minute,count:1})
+  else check(++hit.count<=n,'Too many requests. Wait one minute.',429)
+}
+const sessionId=req=>digest(req.headers.cookie?.match(/(?:^|; *)sa=([\w-]+)/)?.[1]||'')
+const session=async req=>{
+  const s=await get('sessions',sessionId(req))
+  check(s?.expires>Date.now(),'Sign in to continue',401)
+  return s
+}
+function cookie(res,value,ttl=604800){
+  res.setHeader('Set-Cookie','sa='+value+'; Path=/; HttpOnly; SameSite=Lax; Max-Age='+ttl+(origin.protocol==='https:'?'; Secure':''))
+}
+function json(res,data={}){
+  res.setHeader('Content-Type','application/json')
+  res.end(JSON.stringify(data))
+}
+function redirect(res,url){res.writeHead(303,{Location:url});res.end()}
+async function read(req,max=65536){
+  const parts=[]
+  let bytes=0
+  for await(const part of req){bytes+=part.length;check(bytes<=max,'Request too large',413);parts.push(part)}
+  return Buffer.concat(parts)
+}
+async function parse(req){
+  check(req.headers['content-type']?.split(';')[0]==='application/json','Expected JSON',415)
+  const data=await read(req)
+  try{
+    const x=JSON.parse(data.toString()||'{}')
+    if(x&&typeof x==='object'&&!Array.isArray(x))return x
+  }catch{}
+  check(false,'Invalid JSON')
+}
+async function project(user,name){
+  check((await all('projects',user.id)).length<30,'Project limit reached')
+  const p=await save('projects',{name:str(name,60),scope:user.id,paused:false})
+  await log(p.id,'Created '+p.name)
+  return p.id
+}
+async function auth(req,res,action,b){
+  let user,projectId
+  if(action==='demo'){
+    check(local,'Sandbox demo is local only')
+    user=await save('users',{name:'Irsyad B.',email:uid()+'@demo.invalid',demo:true,plan:'Free'})
+    projectId=await project(user,'Orbit Studio')
+    const a=await connectSandbox(projectId)
+    const p={...member(projectId),agent:'Codex (sample)'}
+    for(const [title,text] of [['Orbit v2.0','Orbit 2.0 ships today. Try the faster editor and share your feedback.'],['A first look at the new editor','Drag a file into Orbit to preview changes side by side.'],['Introducing our public API','You can now list projects and export release notes through our API.']]){
+      await call({...p,agent:title.startsWith('A ')?'Claude Code (sample)':p.agent},'create_draft',{accountIds:[a.id],title,text})
+    }
+    await save('drafts',{scope:projectId,agent:'You',accountIds:[a.id],title:'Orbit preview',text:'Try the Orbit preview.',status:'published',results:[{accountId:a.id,id:'sample-post',status:'published'}]})
+  }else{
+    const email=str(b.email,254).toLowerCase()
+    check(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email),'Enter a valid email')
+    user=await userByEmail(email)
+    if(action==='signup'){
+      const credentials=await password(b.password)
+      check(!await userByEmail(email),'Email unavailable',409)
+      user=await save('users',{email,name:str(b.name,60),...credentials,plan:'Free'})
+      projectId=await project(user,'My workspace')
+    }else{
+      const ok=await password(b.password,user?.salt,user?.hash)
+      check(user?.hash&&ok===true,'Invalid email or password',401)
+      projectId=(await all('projects',user.id))[0].id
+    }
+  }
+  await signIn(req,res,user,projectId,action,'password')
+  return {projectId}
+}
+async function signIn(req,res,user,projectId,event,method){
+  const token=uid()
+  await remove('sessions',sessionId(req))
+  await save('sessions',{id:digest(token),scope:user.id,projectId,expires:Date.now()+604800000})
+  if(cloud&&!user.demo)await sql()`insert into socialagent.signins(user_id,event,method) values(${user.id},${event},${method})`
+  cookie(res,token)
+}
+async function state(user,p){
+  const scope=p.id
+  return {user:{googleLinked:!!user.googleSub,name:user.name,email:user.email,plan:user.plan},projectId:scope,projects:await all('projects',user.id),paused:p.paused,
+    directUpload:cloud,demo:!!user.demo,providers:Object.entries(channels).map(([id,c])=>({id,name:c.name,capabilities:c.capabilities,configured:c.configured&&(!user.demo||id==='sandbox')})),
+    accounts:(await all('accounts',scope)).map(viewAccount),drafts:await all('drafts',scope),media:await mediaList(scope),keys:await all('keys',scope),
+    activity:await all('activity',scope,100),mcpUrl:base+'/mcp',billingEnabled:billingEnabled&&!user.demo}
+}
+async function connect(user,s,id){
+  const scope=s.projectId
+  const api=provider(id)
+  if(id==='sandbox'){await connectSandbox(scope);return {}}
+  check(!user.demo&&api.configured,'Configure OAuth credentials for this channel')
+  await allowAccount(user)
+  const state=uid(),verifier=uid()+uid(),redirectUri=base+'/oauth/callback/'+id
+  await save('oauth',{id:digest(state),scope,provider:id,verifier,session:s.id,expires:Date.now()+600000})
+  return {url:String(await api.authUrl({state,redirectUri,verifier}))}
+}
+async function callback(req,url,id){
+  const s=await session(req),state=await need('oauth',digest(url.searchParams.get('state')||''),s.projectId)
+  check(s.id===state.session&&state.provider===id&&state.expires>Date.now(),'Invalid OAuth state')
+  await remove('oauth',state.id)
+  const result=await provider(id).exchange({iss:url.searchParams.get('iss'),code:str(url.searchParams.get('code'),4096),redirectUri:base+'/oauth/callback/'+id,verifier:state.verifier})
+  const scope=s.projectId
+  await need('sessions',s.id)
+  const prior=(await all('accounts',scope)).find(a=>a.provider===id&&a.remoteId===String(result.id))
+  if(!prior)await allowAccount(await need('users',s.scope))
+  const accountId=prior?.id||uid()
+  await save('accounts',{id:accountId,scope,provider:id,remoteId:String(result.id),name:result.name||id,box:seal(result.token,accountId)})
+  await log(scope,'Connected '+provider(id).name)
+}
+async function upload(req,scope){
+  const mime=req.headers['content-type'],size=Number(req.headers['content-length'])
+  check(['image/jpeg','video/mp4'].includes(mime),'Choose a JPEG or MP4')
+  check(size>0&&size<=64*1024*1024,'Maximum size is 64 MiB',413)
+  check((await all('media',scope)).reduce((n,m)=>n+m.size,0)+size<=256*1024*1024,'Project storage limit reached')
+  const stat=fs.statfsSync(dir)
+  check(stat.bavail*stat.bsize>size+256*1024*1024,'Storage unavailable',507)
+  const id=uid(),file=path.join(dir,id)
+  try{
+    const name=str(decodeURIComponent(req.headers['x-filename']||'upload'),255)
+    await pipeline(req,fs.createWriteStream(file,{flags:'wx'}))
+    const header=Buffer.alloc(12)
+    const fd=fs.openSync(file,'r')
+    try{fs.readSync(fd,header)}finally{fs.closeSync(fd)}
+    check(mime==='image/jpeg'?header.readUIntBE(0,3)===0xffd8ff:header.toString('ascii',4,8)==='ftyp','File content does not match media type')
+    await save('media',{scope,id,name,mime,size})
+    return {id}
+  }catch(e){fs.rmSync(file,{force:true});throw e}
+}
+async function sendFile(req,res,file,mime){
+  check(fs.existsSync(file),'Not found',404)
+  res.setHeader('Content-Type',mime)
+  const size=fs.statSync(file).size
+  let start=0,end=size-1
+  res.setHeader('Accept-Ranges','bytes')
+  if(req.headers.range){
+    const range=/^bytes=(\d+)-(\d*)$/.exec(req.headers.range)
+    check(range,'Bad range',416)
+    start=Number(range[1]);end=Math.min(end,Number(range[2]||end))
+    check(start<=end,'Bad range',416)
+    res.statusCode=206
+    res.setHeader('Content-Range','bytes '+start+'-'+end+'/'+size)
+  }
+  res.setHeader('Content-Length',end-start+1)
+  if(req.method==='HEAD')return res.end()
+  await pipeline(fs.createReadStream(file,{start,end}),res)
+}
+async function action(req,res,route,s,user,p,b){
+  const scope=p.id
+  switch(route){
+    case 'logout':await remove('sessions',s.id);cookie(res,'',0);return {}
+    case 'project':
+    case 'switch':{
+      const id=route==='project'?await project(user,b.name):(await need('projects',b.projectId,user.id)).id
+      await save('sessions',{...s,projectId:id})
+      return {projectId:id}
+    }
+    case 'pause':
+      check(typeof b.paused==='boolean')
+      await save('projects',{...p,paused:b.paused});await log(scope,b.paused?'Paused deliveries':'Resumed deliveries');return {}
+    case 'connect':return connect(user,s,b.provider)
+    case 'disconnect':{
+      const a=await need('accounts',b.accountId,scope)
+      await remove('accounts',a.id)
+      for(const key of await all('keys',scope))if(key.accountIds.includes(a.id))await remove('keys',key.id)
+      await log(scope,'Disconnected '+a.name+' and revoked associated keys')
+      return {}
+    }
+    case 'deleteMedia':{
+      const m=await need('media',b.mediaId,scope)
+      check(!(await all('drafts',scope)).some(d=>d.mediaId===m.id&&['scheduled','pending','processing'].includes(d.status)),'Media still in use')
+      if(cloud)await deleteMedia(m)
+      else fs.rmSync(path.join(dir,m.id),{force:true})
+      await remove('media',m.id)
+      return {}
+    }
+    case 'draft':case 'reply':case 'analytics':case 'comments':
+      return call(member(scope),{draft:'create_draft',reply:'draft_reply',analytics:'get_analytics',comments:'list_comments'}[route],b)
+    case 'edit':case 'approve':case 'reject':case 'cancel':return transaction(()=>decision(scope,route,b))
+    case 'key':{
+      const name=str(b.name,60)
+      check(Array.isArray(b.accountIds)&&b.accountIds.length,'Select a channel')
+      for(const id of b.accountIds)await need('accounts',id,scope)
+      check(Array.isArray(b.scopes)&&b.scopes.length&&b.scopes.every(v=>['read','draft','comments','analytics'].includes(v)),'Select permissions')
+      const token='sa_'+uid()+uid()
+      await save('keys',{scope,id:digest(token),accountIds:b.accountIds,scopes:b.scopes,name})
+      await log(scope,'Created key for '+name)
+      return {token}
+    }
+    case 'revoke':await remove('keys',(await need('keys',b.keyId,scope)).id);await log(scope,'Revoked agent key');return {}
+    case 'billing':return billing(user,b.plan)
+    default:check(false,'Unknown action',404)
+  }
+}
+const mimeTypes={'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.woff2':'font/woff2','.svg':'image/svg+xml','.png':'image/png','.txt':'text/plain'}
+async function route(req,res){
+  const storageOrigin=cloud&&process.env.SUPABASE_URL?new URL(process.env.SUPABASE_URL).origin:''
+  res.setHeader('Content-Security-Policy',`connect-src 'self' ${storageOrigin}; default-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; img-src 'self' data: blob: ${storageOrigin}; media-src 'self' blob: ${storageOrigin}; style-src 'self' 'unsafe-inline'; form-action 'self'`)
+  res.setHeader('Cache-Control','no-store')
+  res.setHeader('X-Content-Type-Options','nosniff')
+  res.setHeader('Referrer-Policy','no-referrer')
+  check(req.headers.host===origin.host,'Invalid host',403)
+  const url=new URL(req.url,base),pathname=url.pathname
+  if(pathname==='/api/cron/tick'||pathname==='/api/cron/maintenance'){
+    check(cloud&&req.method==='GET'&&process.env.CRON_SECRET&&req.headers.authorization==='Bearer '+process.env.CRON_SECRET,'Forbidden',403)
+    if(pathname.endsWith('/tick'))await tick()
+    else {await cleanup();await clearUploads();await upkeep()}
+    return json(res,{ok:true})
+  }
+  await throttle('http'+clientIp(req),1000)
+  if(pathname==='/auth/google/callback'&&req.method==='GET'){
+    try{
+      const identity=await finishGoogle(req,url.searchParams)
+      const target=await transaction(async()=>{
+        let user=await userByGoogle(identity.sub)
+        const event=user?'login':'signup'
+        if(identity.session){
+          const current=await session(req),owner=await need('users',current.scope)
+          check(current.id===identity.session&&!owner.demo&&!owner.googleSub&&!user&&identity.email===owner.email)
+          await save('users',{...owner,googleSub:identity.sub})
+          return '/#settings'
+        }
+        if(!user){
+          if(await userByEmail(identity.email))return '/?error=Sign+in+with+your+password+once,+then+link+Google+in+Settings.'
+          user=await save('users',{name:identity.name,email:identity.email,googleSub:identity.sub,plan:'Free'})
+          await project(user,'My workspace')
+        }
+        await signIn(req,res,user,(await all('projects',user.id))[0].id,event,'google')
+      })
+      return redirect(res,target||'/')
+    }catch{res.removeHeader('Set-Cookie');return redirect(res,'/?error=Google+sign-in+failed.+Try+again+with+the+correct+Google+account.')}
+  }
+  if(pathname==='/bluesky-client.json'&&req.method==='GET')return json(res,blueskyClient)
+  if(pathname==='/mcp'){
+    await throttle('mcp'+digest(req.headers.authorization||''),120)
+    return handleMcp(req,res,{authenticate:agentFor,call,origin:base})
+  }
+  if(req.method==='POST'&&pathname==='/stripe/webhook'){
+    await webhook(await read(req,1048576),req.headers['stripe-signature'])
+    return json(res)
+  }
+  if(req.method==='GET'&&pathname.startsWith('/oauth/callback/')){
+    const id=pathname.split('/').pop()
+    try{await callback(req,url,id);return redirect(res,'/?connected='+encodeURIComponent(id))}
+    catch{return redirect(res,'/?error=Channel%20connection%20failed.%20Check%20OAuth%20configuration%20and%20permissions.')}
+  }
+  if(['GET','HEAD'].includes(req.method)&&pathname.startsWith('/shared/')){
+    const link=await need('links',pathname.slice(8).split('.')[0])
+    check(link.expires>Date.now(),'Link expired',410)
+    const m=await need('media',link.mediaId,link.scope)
+    return cloud?redirect(res,await signedMedia(m)):sendFile(req,res,path.join(dir,m.id),m.mime)
+  }
+  if(pathname.startsWith('/api/')){
+    const key=pathname.slice(5)
+    if(req.method==='POST'){
+      check(!req.headers.origin||req.headers.origin===base,'Invalid origin',403)
+      if(key==='google-login'||key==='google-link'){
+        await throttle('auth'+clientIp(req),20)
+        check(req.headers.origin===base,'Invalid origin',403)
+        await parse(req)
+        return json(res,await beginGoogle(res,key==='google-link'?(await session(req)).id:null))
+      }
+      if(['signup','login','demo'].includes(key)){
+        await throttle('auth'+clientIp(req),20)
+        const body=await parse(req)
+        return json(res,await transaction(()=>auth(req,res,key,body)))
+      }
+    }
+    const s=await session(req),user=await need('users',s.scope),p=await need('projects',s.projectId,user.id)
+    if(req.method==='GET'&&key==='state')return json(res,await state(user,p))
+    if(['GET','HEAD'].includes(req.method)&&key.startsWith('media/')){
+      const m=await need('media',key.slice(6),p.id)
+      return cloud?redirect(res,await signedMedia(m)):sendFile(req,res,path.join(dir,m.id),m.mime)
+    }
+    check(req.method==='POST','POST required',405)
+    if(cloud&&key==='upload-start')return json(res,await startUpload(p.id,await parse(req)))
+    if(cloud&&key==='upload-finish')return json(res,await finishUpload(p.id,await parse(req)))
+    if(cloud&&key==='upload')throw Object.assign(Error('Use direct upload'),{status:400})
+    if(key==='upload')return json(res,await upload(req,p.id))
+    return json(res,await action(req,res,key,s,user,p,await parse(req)))
+  }
+  check(['GET','HEAD'].includes(req.method),'Not found',404)
+  const file=pathname==='/'?'index.html':pathname.slice(1)
+  check(/^(?:assets\/)?[a-zA-Z0-9_-]+\.[a-zA-Z0-9]+$/.test(file)&&mimeTypes[path.extname(file)],'Not found',404)
+  return sendFile(req,res,path.resolve('public',file),mimeTypes[path.extname(file)])
+}
+export const handler=(req,res)=>route(req,res).catch(e=>{
+  if(res.headersSent)return res.destroy()
+  res.removeHeader('Set-Cookie')
+  res.statusCode=e.status>=400&&e.status<500?e.status:500
+  if(res.statusCode===500)console.error('Request failed:',e.name,e.code||'')
+  json(res,{error:res.statusCode===500?'Service unavailable':e.message})
+})
+async function clean(){
+  if(cloud)return cleanup()
+  rates.clear()
+  for(const kind of ['sessions','oauth','links'])for(const item of await all(kind))if(item.expires<Date.now())await remove(kind,item.id)
+}
+if(!process.env.VERCEL)http.createServer(handler).listen(Number(process.env.PORT||origin.port||4187),'127.0.0.1',async ()=>{
+  console.log('SocialAgent '+base)
+  if(cloud)return
+  await recover()
+  await clean()
+  setInterval(clean,3600000)
+  setInterval(()=>tick().catch(()=>console.error('Worker error')),1200)
+  setInterval(()=>upkeep().catch(()=>console.error('Token renewal failed')),86400000)
+})
