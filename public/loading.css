@@ -1,0 +1,32 @@
+#sa-loading{
+  position:fixed;inset:0;z-index:99999;display:grid;place-content:center;justify-items:center;
+  background:radial-gradient(ellipse at 50% 100%,#eee9ff,transparent 68%),#fbfaff;
+  color:#19182d;font:700 25px/1.2 DM,sans-serif;letter-spacing:-1.2px;
+  transition:opacity 220ms ease-out
+}
+#sa-loading::before{
+  content:"";position:absolute;inset:auto 0 0;height:28%;opacity:.48;
+  background:url(/assets/sky.svg) center bottom/cover;mask-image:linear-gradient(transparent,#000)
+}
+#sa-loading.ready{opacity:0;pointer-events:none}
+#sa-loading .sa-orbit{
+  display:grid;place-items:center;position:relative;width:118px;height:118px;margin-bottom:18px;
+  border:1px solid #e2dcfc;border-radius:50%;background:#ffffffa6;box-shadow:0 10px 48px #6045de16
+}
+#sa-loading .sa-orbit::before{
+  content:"";position:absolute;inset:-2px;border-radius:50%;
+  background:conic-gradient(transparent 55%,#b8a6ff 87%,#6146ed);
+  mask:radial-gradient(closest-side,transparent 94%,#000 96%);
+  animation:sa-turn 1.6s linear infinite
+}
+#sa-loading img{width:64px;height:64px;animation:sa-pulse 1.6s ease-in-out infinite}
+@keyframes sa-turn{to{transform:rotate(360deg)}}
+@keyframes sa-pulse{
+  0%,100%{transform:scale(.92)}
+  50%{transform:scale(1.04)}
+}
+@media(prefers-reduced-motion:reduce){
+  #sa-loading .sa-orbit::before,#sa-loading img{animation:none}
+  #sa-loading{transition:none}
+}
+@media(scripting:none){#sa-loading{display:none}}

@@ -56,4 +56,4 @@ form.onsubmit=async event=>{
   }catch{error.textContent='Couldn’t confirm submission. Please try again.'}
   finally{submit.disabled=false}
 }
-init()
+init().finally(()=>window.dispatchEvent(new Event('socialagent:ready')))

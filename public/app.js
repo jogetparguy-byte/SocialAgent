@@ -638,7 +638,7 @@ async function start(){
   if(query.has('error'))notify(query.get('error'))
   else if(query.has('connected'))notify(`${query.get('connected')} connected`)
 }
-start()
+start().finally(()=>window.dispatchEvent(new Event('socialagent:ready')))
 setInterval(()=>{
   if($('.trial-survey[open]')||$('#post-search')?.value||document.activeElement?.id==='post-search'||!state||busy||document.hidden||modal.open||!['overview','calendar','approvals','activity'].includes(page))return
   if(state.trial?.status==='active'&&Date.parse(state.trial.end)<=Date.now())return run(refresh)

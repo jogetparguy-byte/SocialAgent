@@ -10,9 +10,15 @@
   <link rel="stylesheet" href="/app.css">
   <link rel="stylesheet" href="/access.css">
   <link rel="stylesheet" href="/surveys.css">
+<script defer src="/loading.js"></script>
   <script type="module" src="/app.js"></script>
+<link rel="stylesheet" href="/loading.css">
 </head>
 <body>
+<div id="sa-loading" role="status">
+  <div class="sa-orbit"><img src="/assets/logo.svg" alt="" fetchpriority="high"></div>
+  <span aria-label="Loading SocialAgent">SocialAgent</span>
+</div>
   <div id="app"><p class="loading">Opening SocialAgent…</p></div>
   <dialog id="modal" aria-labelledby="modal-title"></dialog>
   <div id="toast" role="status" hidden></div>

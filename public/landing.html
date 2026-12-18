@@ -7,9 +7,15 @@
 <meta name="description" content="Review social posts from Codex and Claude Code before they go live. Apply for 30 days of early access.">
 <link rel="icon" href="/assets/logo.svg">
 <link rel="stylesheet" href="/landing.css">
+<script defer src="/loading.js"></script>
 <script type="module" src="/landing.js"></script>
+<link rel="stylesheet" href="/loading.css">
 </head>
 <body>
+<div id="sa-loading" role="status">
+  <div class="sa-orbit"><img src="/assets/logo.svg" alt="" fetchpriority="high"></div>
+  <span aria-label="Loading SocialAgent">SocialAgent</span>
+</div>
 <header><a class="brand" href="/"><img src="/assets/logo.svg" alt="">SocialAgent</a>
 <nav><a href="#preview">Product</a><a href="#apply">Founding 1,000</a></nav>
 <a class="login" href="/index.html">Sign in ↗</a></header>
