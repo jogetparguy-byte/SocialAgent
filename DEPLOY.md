@@ -42,6 +42,8 @@ Check Settings for a recent completed check and approve one sandbox post. Verify
 
 Set SOCIALAGENT_ADMIN_EMAIL to one verified Google address on the server and redeploy. Use a fresh Google sign-in at /#founder. Password sessions, linked accounts using passwords, demos and missing configuration have no access. Rotate the address by changing the variable and redeploying. Keep historical deployments protected, as they retain their previous environment. Remove historical deployments with active admin access when transferring ownership.
 
+For a production rotation, replace the Production value of `SOCIALAGENT_ADMIN_EMAIL` in Vercel and deploy `main`. Verify `/api/founder` returns HTTP 200 after signing in with the new Google account and HTTP 403 for a valid session belonging to the previous account. Vercel deployment authentication and the Google sign-in inside SocialAgent use separate sessions.
+
 Settings → Share feedback saves one response per participant. Prices are monthly USD. The dashboard counts registrations excluding the owner and demos. Signed in means an unexpired session. Published includes sandbox deliveries. Registration progress is a target and does not restrict signup.
 
 ## Founding 1,000
