@@ -7,6 +7,7 @@ node_modules/
 !public/**/*.png
 *.html
 !public/index.html
+!public/landing.html
 *.md
 *.test.mjs
 build.mjs

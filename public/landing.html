@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SocialAgent · Founding 1,000</title>
+<meta name="description" content="Review social posts from Codex and Claude Code before they go live. Apply for 30 days of early access.">
+<link rel="icon" href="/assets/logo.svg">
+<link rel="stylesheet" href="/landing.css">
+<script type="module" src="/landing.js"></script>
+</head>
+<body>
+<header><a class="brand" href="/"><img src="/assets/logo.svg" alt="">SocialAgent</a>
+<nav><a href="#preview">Product</a><a href="#apply">Founding 1,000</a></nav>
+<a class="login" href="/index.html">Sign in ↗</a></header>
+<main>
+<section class="sky">
+<div class="intro">
+<a href="#apply" class="badge"><i></i> Founding 1,000 <span>·</span> Early access →</a>
+<h1>Your agents draft.<br><em>You decide what ships.</em></h1>
+<p>Turn work from Codex and Claude Code into social posts.<br>Review the copy, pick a time and approve it all in SocialAgent.</p>
+<a href="#apply" class="primary">Apply for early access <span>→</span></a>
+<small>30 days free · No credit card required</small>
+</div>
+<div id="preview">
+<div class="bar"><img src="/assets/logo.svg" alt=""> Approvals <span>Interactive preview</span></div>
+<article>
+<div class="art">Orbit<sup>2.0</sup></div>
+<div class="post">
+<div class="agent"><img src="/assets/codex-color.svg" alt="">Codex <span>→</span><img src="/assets/youtube.svg" alt="">YouTube</div>
+<h2>Introducing Orbit 2.0</h2>
+<p>We rebuilt the editor. See how to turn your first sketch into a working prototype in under a minute.</p>
+</div>
+</article>
+<div class="controls"><span role="status" id="stage">Awaiting your review</span><button id="approve">Approve &amp; schedule</button></div>
+</div>
+</section>
+<section id="apply">
+<div>
+<strong>FOUNDING 1,000</strong>
+<h2>Test it with your next post.</h2>
+<p>We’re inviting up to 1,000 people in small groups. Tell us how you publish so we can choose a mix of workflows and channels to test.</p>
+<details open><summary>What happens after I apply?</summary><p>We review each application. If selected, you’ll receive a private invitation by email. Applying doesn’t reserve a spot.</p></details>
+<details><summary>When do my 30 days start?</summary><p>Your trial starts when you redeem your invitation and create an account. No card or automatic charges.</p></details>
+<details><summary>What feedback do you need?</summary><p>On days 1, 7, 15 and 27, answer a short survey in the app about what worked and where you got stuck.</p></details>
+</div>
+<form hidden method="post" action="/api/waitlist">
+<label>Name<input name="name" autocomplete="name" required maxlength="80"></label>
+<label>Email<input name="email" autocomplete="email" required type="email" maxlength="254"></label>
+<div id="fields"></div>
+<label>What would you like to test?<textarea name="goal" required minlength="10" maxlength="500" rows="3" placeholder="I want to turn release notes into a weekly video post."></textarea></label>
+<label class="check"><input type="checkbox" required name="feedback">I can complete feedback surveys on days 1, 7, 15 and 27.</label>
+<small>The founder uses these answers and your contact details to review applications and manage invitations. Leave out passwords and private client details.</small>
+<button>Submit application →</button><div role="alert"></div>
+</form>
+<div id="message" tabindex="-1" role="status">Checking availability…<noscript> Enable JavaScript to apply.</noscript></div>
+</section>
+</main>
+</body></html>

@@ -1,3 +1,4 @@
+import {questions} from './public/questions.js'
 import {isInternalEmail} from './internal-access.mjs'
 import {timingSafeEqual} from 'node:crypto'
 import {all,base,check,cloud,db,digest,get,now,save,sql,str,transaction,uid,userByEmail} from './store.mjs'
@@ -42,10 +43,18 @@ export async function isOpen(){return ((await settings())||defaults).open}
 export async function joinWaitlist(body){
   const name=str(body?.name,80),email=str(body?.email,254).toLowerCase()
   check(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email),'Enter a valid email')
+  const answers={goal:str(body.goal,500)}
+  check(answers.goal.length>=10,'Describe your workflow in at least 10 characters')
+  for(const [key,[label,,options]] of Object.entries(questions)){
+    check(options.includes(body[key]),'Choose a valid option for '+label)
+    answers[key]=body[key]
+  }
+  check(body.feedback===true,'Confirm participation in feedback surveys')
+  answers.feedback=true
   const id=digest(email)
   return locked(()=>[settings(),get('waitlist',id),userByEmail(email)],(put,config,row,user)=>{
     check((config||defaults).open,'The waitlist is closed',409)
-    if(!row&&!user&&!isInternalEmail(email))put('waitlist',{id,name,email,status:'pending'})
+    if(!row&&!user&&!isInternalEmail(email))put('waitlist',{id,name,email,answers,status:'pending'})
     return {}
   })
 }
@@ -80,8 +89,8 @@ export async function listAccess(){
     const rows=participants(waitlist)
     const byUser=new Map(trials.map(t=>[t.id,t]))
     return {base,open:config.open,limit:config.limit,used:occupied(rows),
-      rows:rows.map(({id,email,name,createdAt,status,userId})=>({
-        id,email,name,createdAt,status,...trialView(byUser.get(userId))
+      rows:rows.map(({id,email,name,createdAt,status,userId,answers})=>({
+        id,email,name,createdAt,status,answers,...trialView(byUser.get(userId))
       }))}
   })
 }

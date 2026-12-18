@@ -71,14 +71,6 @@ function auth(){
     <div class="auth-art">${img('sky')}</div>
     <form data-form="${loginMode}">${content}</form></section></main>`
   const signIn=action('login','Sign in','text')
-  if(loginMode==='requested')return frame(`<h1>Request received</h1>
-    <p>If selected, you'll receive a personal invitation for this email. Your 30 days start when you create an account.</p>${signIn}`)
-  if(loginMode==='waitlist')return frame(`<h1>Join the waitlist</h1>
-    <p>Try SocialAgent free for 30 days. No card or automatic charges. Share feedback on days 1, 7, 15 and 27.</p>
-    ${input('name','Name','required autocomplete="name" maxlength="80"')}
-    ${input('email','Email','required type="email" autocomplete="email" maxlength="254"')}
-    <small>The founder uses your name and email to review your request and manage invitations.</small>
-    ${err}${submit('Request early access')}${signIn}`)
   return frame(`<h1>${signup?(gated?'Redeem your invitation':'Create your account'):'Welcome back'}</h1>
     <p>${signup&&gated?'Use the invited email for 30 free days. No card required. Feedback is due on days 1, 7, 15 and 27.':'Review posts from your AI agents and manage your channels.'}</p>
     ${signup&&gated?input('invite','Invitation code',`required autocomplete="off" maxlength="128" value="${esc(invitation)}"`):''}
@@ -512,7 +504,8 @@ async function click(el){
     case 'projects':return projects()
     case 'feedback':return feedbackForm()
     case 'settings':modal.close();location.hash='settings';return
-    case 'waitlist':case 'login':case 'signup':loginMode=type;return render()
+    case 'waitlist':return location.assign('/landing.html#apply')
+    case 'login':case 'signup':loginMode=type;return render()
     case 'refresh':return refresh()
     case 'google-login':{
       const code=$('input[name=invite]')
@@ -548,7 +541,7 @@ async function click(el){
 async function send(form){
   const {form:type,id}=form.dataset
   const data=new FormData(form),body=Object.fromEntries(data)
-  if(type==='waitlist'){await api(type,body);loginMode='requested';render();return}
+
   if(type==='feedback'){await api(type,body);modal.close();notify('Thank you for your feedback');return}
   if(type==='upload'){
     await api(type,body.upload,true)

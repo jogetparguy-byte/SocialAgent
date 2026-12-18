@@ -1,3 +1,4 @@
+import {questions} from './questions.js'
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const statuses={pending:'Pending',invited:'Invited',active:'Active',expired:'Expired',cancelled:'Cancelled',rejected:'Rejected'}
 const eligible=row=>row.status==='pending'||row.status==='rejected'
@@ -27,7 +28,10 @@ function participant(row){
     <div class="ea-person">${eligible(row)?`<input type="checkbox" aria-label="Select ${escape(row.email)}">`:''}
       <div><strong>${escape(row.name)}</strong><small>${escape(row.email)}</small></div></div>
     <div><strong class="ea-${escape(row.status)}">${statuses[row.status]}</strong><small>${trialInfo(row)}</small></div>
-    <div class="ea-actions">${actions[row.status]}</div></li>`
+    <div class="ea-actions">${actions[row.status]}</div>
+    <div class="ea-answers">${row.answers?
+      Object.entries(questions).map(([key,[label]])=>`<span>${label} <b>${escape(row.answers[key])}</b></span>`).join('')+
+      `<p>${escape(row.answers.goal)}</p>`:'No questionnaire on file'}</div></li>`
 }
 
 export async function mountAccess(target,api){
@@ -42,8 +46,10 @@ export async function mountAccess(target,api){
         ${button('limit','Save limit')}
         ${button('toggle','Close waitlist')}
       </div>
-      <div class="ea-filters"><label>Find a participant<input type="search" placeholder="Name or email"></label>
-        <label>Status<select></select></label></div>
+      <div class="ea-filters"><label>Find a participant<input type="search" placeholder="Name, email or goal"></label>
+        <label>Status<select></select></label>
+        ${Object.entries(questions).map(([key,[label,,options]])=>`<label>${label}<select data-field="${key}"><option value="">All</option>${options.map(o=>`<option>${o}</option>`).join('')}</select></label>`).join('')}
+        <output></output></div>
       <div class="ea-selection" hidden>
         <label class="check"><input type="checkbox"> Select eligible on this page</label>
         ${button('batch','Approve selected','primary')}
@@ -66,10 +72,13 @@ export async function mountAccess(target,api){
     batch.disabled=!count
     batch.textContent=count?`Approve selected (${count})`:'Approve selected'
   }
+  const fields=[...panel.querySelectorAll('[data-field]')]
   function renderList(){
     const query=search.value.trim().toLowerCase()
     const rows=data.rows.filter(r=>(!filter.value||r.status===filter.value)&&
-      (r.name+' '+r.email).toLowerCase().includes(query))
+      fields.every(f=>!f.value||r.answers?.[f.dataset.field]===f.value)&&
+      (r.name+' '+r.email+' '+(r.answers?.goal||'')).toLowerCase().includes(query))
+    find('output').textContent=rows.length+' matches'
     page=Math.max(0,Math.min(page,Math.ceil(rows.length/pageSize)-1))
     const start=page*pageSize
     list.innerHTML=rows.slice(start,start+pageSize).map(participant).join('')||
@@ -180,5 +189,6 @@ export async function mountAccess(target,api){
   all.onchange=()=>{for(const input of list.querySelectorAll('input'))input.checked=all.checked;selection()}
   list.onchange=selection
   search.oninput=filter.onchange=()=>{page=0;renderList()}
+  for(const field of fields)field.onchange=filter.onchange
   await run(reload)
 }

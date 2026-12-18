@@ -295,8 +295,7 @@ async function route(req,res){
       if(key==='waitlist'){
         check(enabled,'Waitlist unavailable',404)
         await throttle('waitlist'+clientIp(req),10)
-        const {name,email}=await parse(req)
-        await joinWaitlist({name,email})
+        await joinWaitlist(await parse(req))
         return json(res)
       }
       if(key==='google-login'||key==='google-link'){
@@ -350,7 +349,9 @@ async function route(req,res){
     return json(res,await action(req,res,key,s,user,p,await parse(req)))
   }
   check(['GET','HEAD'].includes(req.method),'Not found',404)
-  const file=pathname==='/'?'index.html':pathname.slice(1)
+  const landing=enabled&&pathname==='/'&&!url.search&&!req.headers.cookie?.match(/(?:^|; *)sa=/)
+  const file=landing?'landing.html':pathname==='/'?'index.html':pathname.slice(1)
+  if(pathname==='/')res.setHeader('Vary','Cookie')
   check(/^(?:assets\/)?[a-zA-Z0-9_-]+\.[a-zA-Z0-9]+$/.test(file)&&mimeTypes[path.extname(file)],'Not found',404)
   return sendFile(req,res,path.resolve('public',file),mimeTypes[path.extname(file)])
 }

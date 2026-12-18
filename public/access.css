@@ -38,3 +38,4 @@
   .ea-settings label{width:100%;justify-content:space-between}
   .ea .review,.ea .danger{font-size:13px;padding:9px}
 }
+.ea-answers{grid-column:1/-1;color:#555368;font-size:13px;overflow-wrap:anywhere}.ea-answers span{display:inline-block;margin:0 16px 4px 0}.ea-answers b{color:#4934ad}.ea-answers p{margin:5px 0;white-space:pre-wrap}

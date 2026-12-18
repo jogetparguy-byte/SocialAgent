@@ -14,7 +14,8 @@ after(()=>{db.close();rmSync(dir,{recursive:true})})
 const day=86400000
 const email='tester@example.org',id=digest(email)
 const second='other@example.org',id2=digest(second)
-const apply=(email,name='Tester')=>joinWaitlist({name,email})
+const answers={role:'Creator',channel:'YouTube',frequency:'Daily',agent:'Codex',readiness:'Within 7 days',goal:'Publish release videos',feedback:true}
+const apply=(email,name='Tester')=>joinWaitlist({name,email,...answers})
 const act=(action,ids=[id],days)=>manage({action,ids,days})
 const configure=(open,limit)=>manage({action:'settings',open,limit})
 
@@ -28,6 +29,7 @@ test('Waitlist validates, deduplicates, hides user status and respects closure',
   assert.equal(limit,1000)
   assert.equal(used,0)
   assert.equal(rows.length,1)
+  assert.deepEqual(rows[0].answers,answers)
   assert.equal(rows[0].name,'Tester')
   assert.equal(await trialFor('legacy'),null)
   await assert.rejects(configure(false,1001),{status:400})
