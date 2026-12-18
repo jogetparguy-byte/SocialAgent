@@ -1,3 +1,4 @@
+import {internalEmails} from './internal-access.mjs'
 import {sql,writeEntry} from './postgres.mjs'
 export {sql,transaction} from './postgres.mjs'
 import { createHash, randomBytes, createCipheriv, createDecipheriv, scrypt, timingSafeEqual } from 'node:crypto'
@@ -113,6 +114,8 @@ export function userByGoogle(sub) {
 // One row per participant. Keep account credentials and post content out of the result.
 export async function founderRows(ownerId){
   const table=cloud?'socialagent.entries':'entries'
+  const excluded=cloud?'select jsonb_array_elements_text($3::jsonb)':'select value from json_each($3)'
+  const emails=JSON.stringify(internalEmails)
   const query=`select u.body->>'createdAt' as joined, f.body as answer,
     exists(select 1 from ${table} s where s.kind='sessions' and s.scope=u.id
       and cast(s.body->>'expires' as bigint)>$2) as active,
@@ -121,6 +124,7 @@ export async function founderRows(ownerId){
     exists(select 1 from ${table} p join ${table} d on d.scope=p.id
       where p.kind='projects' and p.scope=u.id and d.kind='drafts' and d.body->>'status'='published') as published
     from ${table} u left join ${table} f on f.kind='feedback' and f.id=u.id
-    where u.kind='users' and u.id<>$1 and coalesce(cast(u.body->>'demo' as text),'false') not in ('true','1')`
-  return cloud?sql().unsafe(query,[ownerId,Date.now()]):db.prepare(query).all({$1:ownerId,$2:Date.now()})
+    where u.kind='users' and u.id<>$1 and coalesce(cast(u.body->>'demo' as text),'false') not in ('true','1')
+      and coalesce(lower(u.body->>'email'),'') not in (${excluded})`
+  return cloud?sql().unsafe(query,[ownerId,Date.now(),emails]):db.prepare(query).all({$1:ownerId,$2:Date.now(),$3:emails})
 }

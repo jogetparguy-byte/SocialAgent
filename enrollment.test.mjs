@@ -10,7 +10,7 @@ test('Private cohort: Google invite, survey gate and live session revocation',as
   const data=mkdtempSync(tmpdir()+'/sa-enrollment-')
   const server=spawn(process.execPath,['--import','./fixtures/google-login.mjs','server.mjs'],{env:{
     BASE_URL:base,DATA_DIR:data,GOOGLE_CLIENT_ID:'fixture',GOOGLE_CLIENT_SECRET:'fixture',
-    SOCIALAGENT_ADMIN_EMAIL:'test@example.org',SOCIALAGENT_EARLY_ACCESS:'1'
+    SOCIALAGENT_ADMIN_EMAIL:'test@example.org',SOCIALAGENT_TEST_EMAILS:' STAFF@example.org ',SOCIALAGENT_EARLY_ACCESS:'1'
   },stdio:['ignore','pipe','inherit']})
   t.after(async()=>{if(server.kill())await once(server,'exit');rmSync(data,{recursive:true})})
   await Promise.race([once(server.stdout,'data'),once(server,'exit').then(()=>{throw Error('startup')})])
@@ -34,6 +34,11 @@ test('Private cohort: Google invite, survey gate and live session revocation',as
     assert.equal(access.used,used)
     assert.equal((await (await api('founder',admin)).json()).registered,registered)
   }
+  await api('waitlist','',{name:'Tester',email:'staff@example.org'})
+  const staff=await google('staff')
+  assert.ok(staff)
+  assert.equal((await api('founder',staff)).status,403)
+  assert.equal((await (await api('state',staff)).json()).trial,null)
   await checkCounts(0,0)
   await api('waitlist','',{name:'Owner',email:'test@example.org'})
   assert.deepEqual((await (await api('access',admin)).json()).rows,[])

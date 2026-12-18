@@ -1,3 +1,4 @@
+import {isInternalEmail} from './internal-access.mjs'
 import {joinWaitlist,manage,listAccess,redeem,trialFor,enabled,isOpen} from './access.mjs'
 import {surveyState,submitSurvey,surveyReport} from './surveys.mjs'
 import {isFounder,dashboard,feedback} from './founder.mjs'
@@ -60,11 +61,11 @@ async function project(user,name){
   await log(p.id,'Created '+p.name)
   return p.id
 }
-const ownerEmail=process.env.SOCIALAGENT_ADMIN_EMAIL?.trim().toLowerCase()
+
 async function register(profile,invite){
   const id=uid()
   if(enabled){
-    if(profile.email===ownerEmail)check(profile.googleSub,'Use Google sign-in',403)
+    if(isInternalEmail(profile.email))check(profile.googleSub,'Use Google sign-in',403)
     else await redeem(profile.email,invite,id)
   }
   return save('users',{...profile,id,plan:'Free'})

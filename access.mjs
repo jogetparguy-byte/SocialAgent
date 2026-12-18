@@ -1,3 +1,4 @@
+import {isInternalEmail} from './internal-access.mjs'
 import {timingSafeEqual} from 'node:crypto'
 import {all,base,check,cloud,db,digest,get,now,save,sql,str,transaction,uid,userByEmail} from './store.mjs'
 
@@ -6,6 +7,7 @@ const day=86400000, maximum=1000
 const defaults={id:'founding',open:true,limit:maximum}
 const settings=()=>get('accessConfig',defaults.id)
 const snapshot=()=>[settings(),all('waitlist',undefined,2147483647),all('trials',undefined,maximum)]
+const participants=rows=>rows.filter(row=>!isInternalEmail(row.email))
 const occupied=rows=>rows.filter(row=>row.status==='invited'||row.userId).length
 
 // Serialize seat reservations and redemptions across instances. Each plan validates
@@ -43,7 +45,7 @@ export async function joinWaitlist(body){
   const id=digest(email)
   return locked(()=>[settings(),get('waitlist',id),userByEmail(email)],(put,config,row,user)=>{
     check((config||defaults).open,'The waitlist is closed',409)
-    if(!row&&!user)put('waitlist',{id,name,email,status:'pending'})
+    if(!row&&!user&&!isInternalEmail(email))put('waitlist',{id,name,email,status:'pending'})
     return {}
   })
 }
@@ -74,7 +76,8 @@ export async function redeem(email,code,userId){
 }
 
 export async function listAccess(){
-  return locked(snapshot,(_,config=defaults,rows,trials)=>{
+  return locked(snapshot,(_,config=defaults,waitlist,trials)=>{
+    const rows=participants(waitlist)
     const byUser=new Map(trials.map(t=>[t.id,t]))
     return {base,open:config.open,limit:config.limit,used:occupied(rows),
       rows:rows.map(({id,email,name,createdAt,status,userId})=>({
@@ -85,7 +88,8 @@ export async function listAccess(){
 
 export async function manage(body){
   const {action,ids,days,open,limit}=body||{}
-  return locked(snapshot,(put,config=defaults,rows,trials)=>{
+  return locked(snapshot,(put,config=defaults,waitlist,trials)=>{
+    const rows=participants(waitlist)
     const used=occupied(rows)
     if(action==='settings'){
       check(typeof open==='boolean'&&Number.isInteger(limit)&&limit>=1&&limit<=maximum,'Choose a limit from 1 to 1,000')
