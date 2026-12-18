@@ -114,7 +114,7 @@ export function userByGoogle(sub) {
 // One row per participant. Keep account credentials and post content out of the result.
 export async function founderRows(ownerId){
   const table=cloud?'socialagent.entries':'entries'
-  const excluded=cloud?'select jsonb_array_elements_text($3::jsonb)':'select value from json_each($3)'
+  const excluded=cloud?'select jsonb_array_elements_text(cast(cast($3 as text) as jsonb))':'select value from json_each($3)'
   const emails=JSON.stringify(internalEmails)
   const query=`select u.body->>'createdAt' as joined, f.body as answer,
     exists(select 1 from ${table} s where s.kind='sessions' and s.scope=u.id
