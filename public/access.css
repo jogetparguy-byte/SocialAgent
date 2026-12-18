@@ -1,0 +1,40 @@
+.ea{margin-bottom:20px;container-type:inline-size}
+.ea h2 .text{margin-left:auto}
+.ea button:disabled{cursor:default;opacity:.55}
+.ea[aria-busy=true] button{cursor:progress}
+.ea .ea-notice:not(:empty){padding:12px 20px;background:#f3f1ff;color:#42328e}
+.ea-settings,.ea-filters,.ea-selection,.ea-pages,.ea-actions,.ea-person{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.ea-settings,.ea-filters,.ea-selection,.ea-pages,.ea-invites{padding:16px 20px}
+.ea-settings{border-bottom:1px solid var(--line)}
+.ea-settings>div{margin-right:auto}
+.ea-settings label{display:flex;align-items:center;gap:10px}
+.ea-settings input{width:96px}
+.ea small{display:block;color:#605f71;margin-top:4px;font-size:13px;line-height:1.35}
+.ea strong,.ea b{overflow-wrap:anywhere}
+.ea-filters label:first-child{flex:2 1 200px}
+.ea-filters label:last-child{flex:1 1 145px}
+.ea-selection,.ea-pages{justify-content:space-between}
+.ea-selection{padding-top:0}
+.ea ul{list-style:none;padding:0;margin:0}
+.ea li{display:grid;gap:12px;align-items:center;grid-template-columns:minmax(0,1fr) minmax(145px,.8fr) auto;padding:16px 20px;border-top:1px solid var(--line)}
+.ea li:only-child:not([data-row]){display:block;color:#605f71}
+.ea .ea-person{flex-wrap:nowrap}
+.ea-person input{flex:none;width:18px;height:18px;margin:0;accent-color:var(--purple)}
+.ea .ea-person>div{min-width:0}
+.ea .ea-active{color:#116549}
+.ea .ea-pending,.ea .ea-invited{color:#5541bc}
+.ea .ea-expired,.ea .ea-cancelled,.ea .ea-rejected{color:#8c394e}
+.ea-invites{background:#f6f5ff;max-height:430px;overflow:auto}
+.ea-invites [data-code]{padding:14px 0;border-top:1px solid #d9d4f4}
+.ea code{display:block;user-select:all;overflow-wrap:anywhere;padding:8px 0}
+.ea-invites [role=status]{position:sticky;bottom:0;background:#f6f5ff;color:#42328e}
+.ea-invites [role=status]:not(:empty){padding:10px 0}
+@container(max-width:680px){
+  .ea-settings>div{width:100%}
+  .ea li{grid-template-columns:1fr}
+  .ea li,.ea-settings,.ea-filters,.ea-selection,.ea-pages,.ea-invites{padding-inline:15px}
+}
+@container(max-width:400px){
+  .ea-settings label{width:100%;justify-content:space-between}
+  .ea .review,.ea .danger{font-size:13px;padding:9px}
+}

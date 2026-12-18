@@ -8,7 +8,7 @@ import {once} from 'node:events'
 const url=process.env.TEST_DATABASE_URL
 assert.equal(new URL(url).hostname,'127.0.0.1')
 const db=postgres(url),base='http://127.0.0.1:49381',port='49381'
-const env={DATA_DIR:'/tmp/socialagent-nonexistent-fixture',GOOGLE_CLIENT_ID:'fixture',GOOGLE_CLIENT_SECRET:'fixture',PATH:process.env.PATH,SOCIALAGENT_DATABASE_URL:url,BASE_URL:base,PORT:port,TOKEN_KEY:randomBytes(32).toString('base64'),CRON_SECRET:randomBytes(24).toString('hex')}
+const env={SOCIALAGENT_ADMIN_EMAIL:'test@example.org',DATA_DIR:'/tmp/socialagent-nonexistent-fixture',GOOGLE_CLIENT_ID:'fixture',GOOGLE_CLIENT_SECRET:'fixture',PATH:process.env.PATH,SOCIALAGENT_DATABASE_URL:url,BASE_URL:base,PORT:port,TOKEN_KEY:randomBytes(32).toString('base64'),CRON_SECRET:randomBytes(24).toString('hex')}
 let server,cookie=''
 async function start(){
   server=spawn(process.execPath,['--import','./fixtures/google-login.mjs','server.mjs'],{env,stdio:['ignore','pipe','inherit']})
@@ -35,6 +35,8 @@ try{
   await api('state',undefined,401)
   await api('login',{...credentials,password:'incorrect-pass'},401)
   await api('login',credentials)
+  await api('founder',undefined,403)
+  await api('feedback',{rating:9,expected:17,budget:0,feature:'More filters'})
   await api('cron/tick',undefined,403)
   await api('cron/tick',undefined,200,{authorization:'Bearer '+env.CRON_SECRET})
   await api('connect',{provider:'sandbox'})
@@ -42,10 +44,21 @@ try{
   await api('draft',{text:'Local scheduled fixture',accountIds})
   const [draft]=(await api('state')).drafts
   await api('approve',{draftId:draft.id,version:draft.version})
+  await db`insert into socialagent.entries(kind,id,body) values ('projects','paused','{"id":"paused","paused":true}')`
+  await db`insert into socialagent.entries(kind,id,scope,body)
+    select 'drafts','old'||n,'paused',jsonb_build_object('id','old'||n,'scope','paused','status','scheduled','scheduledAt','2000-01-01')
+    from generate_series(1,12) n`
+  await db`insert into socialagent.entries(kind,id,scope,body) values
+    ('drafts','stalled','paused','{"id":"stalled","scope":"paused","status":"processing","startedAt":"2000-01-01"}'),
+    ('drafts','running','paused','{"id":"running","scope":"paused","status":"processing","startedAt":"2099-01-01"}')`
   await api('cron/tick',undefined,200,{authorization:'Bearer '+env.CRON_SECRET})
   const [published]=(await api('state')).drafts
   assert.equal(published.status,'published')
   assert.equal(published.results.length,1)
+  assert.ok((await api('state')).lastTick)
+  const statuses=await db`select id,body->>'status' as status from socialagent.entries where id in ('stalled','running','old1') order by id`
+  assert.deepEqual(statuses.map(d=>d.status),['scheduled','processing','failed'])
+  console.log('PASS paused backlog, stale recovery, active dispatch protection and worker heartbeat')
   const [stats]=await db`select * from socialagent.daily`
   assert.deepEqual([stats.registrations,stats.returning_logins,stats.active_users,stats.password_sessions].map(Number),[1,1,1,2])
   const [user]=await db`select * from socialagent.users`
@@ -58,6 +71,12 @@ try{
     const callback=q.get('redirect_uri')+'?state='+q.get('state')+'&code='+code
     const r=await fetch(callback,{headers:{cookie},redirect:'manual'})
     assert.equal(r.headers.get('location'),'/')
+    cookie=r.headers.get('set-cookie').split(';')[0]
+    const stats=await api('founder')
+    assert.equal(stats.registered,1)
+    assert.equal(stats.rating,9)
+    assert.equal(stats.budget.value,0)
+    assert.equal(stats.comments[0].feature,'More filters')
     const replay=await fetch(callback,{headers:{cookie},redirect:'manual'})
     assert.match(replay.headers.get('location'),/^\/\?error=/)
   }

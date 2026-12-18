@@ -141,3 +141,36 @@ dd{margin:0}
 .auth-divider{display:flex;align-items:center;gap:12px;font-size:12px;color:#67687a}
 .auth-divider:before,.auth-divider:after{content:"";height:1px;flex:1;background:var(--line)}
 .auth .error{overflow-wrap:anywhere}
+
+#post-search,.stack details,.stack form[data-form="retry"]{width:100%;min-width:0}
+.stack form[data-form="retry"]{padding:0}
+.stack summary{cursor:pointer;overflow-wrap:anywhere;font-weight:600}
+.stack details[open] summary,.stack details .body-text{margin-bottom:8px}
+.stack details del{color:#92324c}
+.stack details ins{color:#176048}
+
+#founder h1{margin:0 0 6px}
+#founder>.hint{margin:0 0 20px}
+.founder-metrics,.founder-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+#founder>.founder-metrics{grid-template-columns:repeat(4,minmax(0,1fr));background:#29234b;color:white;border-radius:14px;margin-bottom:20px}
+.founder-metrics,.founder-bars,.founder-filter,.founder-list article{padding:20px}
+.founder-metrics strong{display:block;font-size:clamp(21px,2vw,32px);margin:7px 0;overflow-wrap:anywhere}
+.founder-metrics span,.founder-metrics small,.founder-list small{font-size:13px;opacity:.82}
+.founder-columns{margin-bottom:20px}
+.founder-columns .panel{margin:0;min-width:0}
+.founder-bars{display:grid;gap:16px}
+.founder-bars label{display:grid;grid-template-columns:1fr auto;gap:7px;font-size:14px}
+.founder-bars progress{width:100%;height:10px;grid-column:1/-1;accent-color:#6045de}
+.founder-filter label{display:flex;align-items:center;gap:12px}
+.founder-filter select{width:auto}
+.founder-list article{border-top:1px solid #ebeaf2;overflow-wrap:anywhere}
+.founder-list b{display:block;margin:12px 0 5px}
+.founder-list p{white-space:pre-wrap;margin:0;line-height:1.5}
+@media(max-width:1000px){
+  #founder>.founder-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .founder-columns{grid-template-columns:1fr}
+}
+#founder>.founder-metrics small{color:#dbd5fc;opacity:1}
+.founder-list article{display:block}
+.founder-list article small{display:block}
+.trial-banner{display:flex;flex-wrap:wrap;gap:6px 16px;justify-content:space-between;padding:14px 16px;margin-bottom:16px;color:#473397;background:#f0edff;border-radius:10px;line-height:1.5}

@@ -1,3 +1,5 @@
+import {mountAccess} from './access.js'
+import {mountSurvey,mountReport} from './surveys.js'
 
 const $ = s => document.querySelector(s)
 const app = $('#app'), modal = $('#modal'), toast = $('#toast')
@@ -53,6 +55,7 @@ async function api(endpoint,body,upload=false){
   })
   const data=await response.json().catch(()=>null)
   if(response.status===401 && state){state=null; modal.close(); render()}
+  if(response.status===403&&state?.trial&&data?.error?.startsWith('Trial ended'))refresh().catch(()=>{})
   if(!response.ok||!data)throw Object.assign(new Error(data?.error||`Request failed (${response.status})`),{status:response.status})
   return data
 }
@@ -61,50 +64,139 @@ async function refresh(){
   catch(e){if(e.status!==401)throw e; state=null}
   render()
 }
+let enrollment={enabled:false,open:false}, invitation=''
 function auth(){
-  const signup=loginMode==='signup'
-  return `<main class="auth"><section>${brand}
+  const signup=loginMode==='signup', gated=enrollment.enabled
+  const frame=content=>`<main class="auth"><section>${brand}
     <div class="auth-art">${img('sky')}</div>
-    <form data-form="${loginMode}">
-      <h1>${signup?'Create your account':'Welcome back'}</h1>
-      <p>Review posts from your AI agents and manage your channels.</p>
-      ${action('google-login','Continue with Google','review google-signin')}
-      <div class="auth-divider">or use email</div>
-      ${signup?input('name','Name','required autocomplete="name" maxlength="80"'):''}
-      ${input('email','Email','required type="email" autocomplete="email"')}
-      ${input('password','Password','required type="password" autocomplete="'+(signup?'new':'current')+'-password"'+(signup?' minlength="10" placeholder="At least 10 characters"':''))}
-      <small>We store your profile, registration date and successful sign-in times and methods for account management and usage analytics.</small>
-      ${err}${submit(signup?'Create account':'Sign in')}
-      ${['127.0.0.1','localhost','[::1]'].includes(location.hostname)?action('demo',`${icon('flask')}Try sandbox`):''}
-      <p class="center">${signup?'Already registered?':'New to SocialAgent?'} ${action(signup?'login':'signup',signup?'Sign in':'Create account','text')}</p>
-    </form></section></main>`
+    <form data-form="${loginMode}">${content}</form></section></main>`
+  const signIn=action('login','Sign in','text')
+  if(loginMode==='requested')return frame(`<h1>Request received</h1>
+    <p>If selected, you'll receive a personal invitation for this email. Your 30 days start when you create an account.</p>${signIn}`)
+  if(loginMode==='waitlist')return frame(`<h1>Join the waitlist</h1>
+    <p>Try SocialAgent free for 30 days. No card or automatic charges. Share feedback on days 1, 7, 15 and 27.</p>
+    ${input('name','Name','required autocomplete="name" maxlength="80"')}
+    ${input('email','Email','required type="email" autocomplete="email" maxlength="254"')}
+    <small>The founder uses your name and email to review your request and manage invitations.</small>
+    ${err}${submit('Request early access')}${signIn}`)
+  return frame(`<h1>${signup?(gated?'Redeem your invitation':'Create your account'):'Welcome back'}</h1>
+    <p>${signup&&gated?'Use the invited email for 30 free days. No card required. Feedback is due on days 1, 7, 15 and 27.':'Review posts from your AI agents and manage your channels.'}</p>
+    ${signup&&gated?input('invite','Invitation code',`required autocomplete="off" maxlength="128" value="${esc(invitation)}"`):''}
+    ${action('google-login','Continue with Google','review google-signin')}
+    <div class="auth-divider">or use email</div>
+    ${signup?input('name','Name','required autocomplete="name" maxlength="60"'):''}
+    ${input('email','Email','required type="email" autocomplete="email"')}
+    ${input('password','Password','required type="password" autocomplete="'+(signup?'new':'current')+'"'+(signup?' minlength="10" placeholder="At least 10 characters"':''))}
+    <small>We store your profile, registration date and successful sign-in times and methods for account management and usage analytics.</small>
+    ${err}${submit(signup?'Create account':'Sign in')}
+    ${['127.0.0.1','localhost','[::1]'].includes(location.hostname)?action('demo',`${icon('flask')}Try sandbox`):''}
+    <p class="center">${signup?'Already registered?':'New to SocialAgent?'} ${signup?signIn:action('signup',gated?'Use invitation':'Create account','text')}</p>
+    ${gated&&!signup?(enrollment.open?action('waitlist','Join the waitlist','review'):'<small>The waitlist is closed. Existing invitations are still valid.</small>'):''}`)
 }
+function trialBanner(){
+  const trial=state.trial
+  if(!trial)return ''
+  if(trial.status!=='active')return `<div class="warning">Trial ${trial.status}. Your workspace is read-only. No payment will be taken.</div>`
+  const remaining=Math.max(0,Math.ceil((Date.parse(trial.end)-Date.now())/86400000))
+  return `<div class="trial-banner"><strong>Free trial · ${remaining} day${remaining===1?'':'s'} left</strong><span>Ends ${date(trial.end)} · No automatic charges</span></div><div id="check-in"></div>`
+}
+function feedbackForm(){
+  show('Share feedback',`<form data-form="feedback">
+    <p>Only the founder can review your answers. Leave out personal details and passwords. A new submission replaces your previous response.</p>
+    ${input('rating','How would you rate SocialAgent? (1–10)','type="number" min="1" max="10" required')}
+    <label>What went wrong?<textarea name="issue" maxlength="600" rows="2"></textarea></label>
+    <label>What feature would you like next?<textarea name="feature" maxlength="600" rows="2"></textarea></label>
+    ${input('expected','What monthly price do you expect? (USD)','type="number" min="0" max="999999" step="0.01"')}
+    ${input('budget','What would you pay per month? (USD)','type="number" min="0" max="999999" step="0.01"')}
+    ${err}${submit('Send feedback')}</form>`)
+}
+async function loadFounder(){
+  const target=$('#founder')
+  try{
+    const data=await api('founder')
+    if(!target.isConnected)return
+    const {registered:n,comments}=data
+    const metric=(label,value,note)=>`<div><span>${label}</span><strong>${value}</strong><small>${note}</small></div>`
+    const price=sample=>sample.count?'$'+sample.value.toFixed(2):'—'
+    const progress=(label,value,max)=>`<label>${label}<b>${value} / ${max}</b><progress max="${max||1}" value="${Math.min(value,max)}"></progress></label>`
+    target.innerHTML=`<h1>Founding 1,000</h1><p class="hint">All projects · Owner and demo accounts excluded</p>
+      <div class="founder-metrics">
+      ${metric('Registered',n,'+'+data.recent+' in the last 7 days')}
+      ${metric('Signed in',data.signedIn,'Unexpired sessions by user')}
+      ${metric('Feedback forms',data.responses,'Latest response per user')}
+      ${metric('Average rating',data.rating===null?'—':data.rating.toFixed(1)+' / 10','From feedback forms')}
+      </div><div class="founder-columns">
+      ${panel('Participation',`<div class="founder-bars">
+        ${progress('Registration goal',n,1000)}
+        ${progress('Real channel connected',data.connected,n)}
+        ${progress('Published (includes sandbox)',data.published,n)}
+        ${progress('Gave feedback',data.responses,n)}</div>`)}
+      ${panel('Feedback form pricing · USD',`<div class="founder-metrics">
+        ${metric('Expected',price(data.expected),data.expected.count+(data.expected.count===1?' answer':' answers'))}
+        ${metric('Willing to pay',price(data.budget),data.budget.count+(data.budget.count===1?' answer':' answers'))}</div>
+        <p class="hint">Median of each answer group. Blank prices are excluded. Zero counts as an answer.</p>`)}
+      </div><div id="early-access"></div><div id="survey-report"></div>${panel('Feedback',`<div class="founder-filter"><label>Show <select><option value="">All comments</option><option value="issue">Problems</option><option value="feature">Feature requests</option></select></label></div><div class="founder-list"></div>`)}`
+    const filter=target.querySelector('select'),list=target.querySelector('.founder-list')
+    function display(limit=10){
+      const items=comments.filter(c=>!filter.value||c[filter.value])
+      list.innerHTML=items.slice(0,limit).map(c=>`<article><small>${date(c.createdAt)}</small>
+        ${['issue','feature'].filter(k=>c[k]&&(!filter.value||filter.value===k)).map(k=>`<b>${k==='issue'?'Problem':'Feature request'}</b><p>${esc(c[k])}</p>`).join('')}</article>`).join('')||empty('No comments yet. Participants can send feedback from Settings.')
+      if(items.length>limit){
+        list.insertAdjacentHTML('beforeend','<button class="review">Show more</button>')
+        list.querySelector('button').onclick=()=>display(limit+10)
+      }
+    }
+    filter.onchange=()=>display()
+    display()
+    if(state.earlyAccess)mountAccess(target.querySelector('#early-access'),api)
+    mountReport(target.querySelector('#survey-report'),api)
+  }catch{
+    if(target.isConnected)target.textContent='Could not load the dashboard. Refresh or sign in with Google again.'
+  }
+}
+
 const routes = {
+  founder:['chart-bar','Founder dashboard'],
   overview:['squares-four','Overview'], approvals:['checks','Approvals'],calendar:['calendar-blank','Calendar'],
   inbox:['chat-circle-dots','Inbox'], analytics:['chart-bar','Analytics'],
   agents:['robot','AI agents'],channels:['link','Channels'],mcp:['terminal-window','MCP setup'],
   activity:['pulse','Activity'],guide:['book-open','Documentation'],settings:['gear','Settings']
 }
 function navigation(){
-  const items=Object.entries(routes).map(([p,[i,n]])=>link(p,`${icon(i)}${n}${p==='approvals'&&byStatus('pending').length?`<b>${byStatus('pending').length}</b>`:''}`,`nav ${page===p?'selected':''}`))
+  const items=Object.entries(routes).filter(([p])=>p!=='founder').map(([p,[i,n]])=>link(p,`${icon(i)}${n}${p==='approvals'&&byStatus('pending').length?`<b>${byStatus('pending').length}</b>`:''}`,`nav ${page===p?'selected':''}`))
   const project=state.projects.find(p=>p.id===state.projectId)
   return `${brand}
     ${action('projects',`<span class="orbit">◒</span><span class="truncate">${esc(project?.name)}</span>${icon('caret-up-down')}`,'workspace')}
-    <nav>${items.slice(0,5).join('')}<h4>Connections</h4>${items.slice(5,9).join('')}</nav>
+    <nav>${items.slice(0,5).join('')}${state.user.founder?link('founder',icon('chart-bar')+'Founder dashboard',page==='founder'?'nav selected':'nav'):''}<h4>Connections</h4>${items.slice(5,9).join('')}</nav>
     <footer>${items.slice(9).join('')}
       ${action('settings',`<span class="avatar">${esc(state.user.name[0]?.toUpperCase())}</span><span class="truncate">${esc(state.user.name)}<small>${state.demo?'Sandbox':esc(state.user.plan)+' plan'}</small></span>${icon('dots-three')}`,'user')}
     </footer>`
 }
+const zone=Intl.DateTimeFormat().resolvedOptions().timeZone
+function deliveryWarning(){
+  if(state.paused)return `<div class="warning">Publishing paused ${link('settings','Settings')}</div>`
+  const late=state.drafts.filter(d=>d.status==='scheduled'&&Date.parse(d.scheduledAt)<Date.now()-180000).length
+  if(late)return `<div class="warning" role="status">${late} overdue · ${link('approvals','Post history')} · ${link('settings','Check scheduler')}</div>`
+  return ''
+}
+function scheduler(){
+  if(!state.directUpload)return 'Keep the local server running for scheduled posts.'
+  if(!state.lastTick)return 'No scheduler check recorded. Delivery may be delayed.'
+  return (Date.now()-Date.parse(state.lastTick)>180000?'Scheduler delayed. ':'')+'Last completed check · '+date(state.lastTick)
+}
 function render(){
   page=Object.hasOwn(routes,location.hash.slice(1))?location.hash.slice(1):'overview'
+  if(page==='founder'&&!state?.user.founder)page='overview'
   document.title=`${state?routes[page][1]:'Sign in'} · SocialAgent`
   if(!state){app.innerHTML=auth();return}
-  const body={overview,approvals,calendar,inbox:()=>report('comments'),analytics:()=>report('analytics'),channels,agents,mcp,activity,guide,settings}
+  const body={founder:()=>'<div id="founder">Loading dashboard…</div>',overview,approvals,calendar,inbox:()=>report('comments'),analytics:()=>report('analytics'),channels,agents,mcp,activity,guide,settings}
   app.innerHTML=`<aside>${navigation()}</aside>
   <main><header>${action('menu',icon('list'),'mobile tool','','Open menu')}${action('collapse',icon('sidebar-simple'),'desktop tool','','Toggle sidebar')}
   ${routes[page][1]}<span class="preview">${state.demo?'Sandbox':esc(state.user.plan)}</span>
   ${action('refresh',icon('arrow-clockwise'),'tool','','Refresh')}${action('compose',icon('plus')+'New post','primary')}</header>
-  <div class="inner">${state.paused?`<div class="warning">Publishing paused ${link('settings','Settings')}</div>`:''}${body[page]()}</div></main>`
+  <div class="inner">${trialBanner()}${page==='founder'?'':deliveryWarning()}${body[page]()}</div></main>`
+  if(page==='founder')loadFounder()
+  if(state.survey&&$('#check-in'))mountSurvey($('#check-in'),state,api,refresh)
 }
 function mediaTag(m){
   const src=`/api/media/${encodeURIComponent(m.id)}`
@@ -147,8 +239,15 @@ function overview(){
 function approvals(){
   const tabs=['pending','scheduled','processing','published','inbox','failed','partial','rejected','cancelled','all']
   return panel('Post history',`<div class="tabs">${tabs.map(t=>action('tab',`${t==='inbox'?'TikTok inbox':t} (${t==='all'?state.drafts.length:byStatus(t).length})`,tab===t?'selected':'',t)).join('')}</div>
-    ${(tab==='all'?state.drafts:byStatus(tab)).map(post).join('')||empty('No items in this view.')}`)
+    <label>Search posts<input type="search" id="post-search" placeholder="Title, text, author or channel"></label>
+    <div id="post-list">${(tab==='all'?state.drafts:byStatus(tab)).map(post).join('')||empty('No items in this view.')}</div>`)
 }
+app.addEventListener('input',event=>{
+  if(event.target.id!=='post-search')return
+  const query=event.target.value.trim().toLowerCase()
+  const rows=tab==='all'?state.drafts:byStatus(tab)
+  $('#post-list').innerHTML=rows.filter(d=>[d.title,d.text,d.author,d.agent,...d.accountIds.map(label)].join(' ').toLowerCase().includes(query)).map(post).join('')||empty('No matching posts.')
+})
 function calendar(){
   const first=new Date(month.getFullYear(),month.getMonth(),1)
   const days=new Date(month.getFullYear(),month.getMonth()+1,0).getDate()
@@ -173,7 +272,7 @@ function channels(){
     }).join(''))
 }
 function compose(d={}){
-  const accounts=state.accounts.filter(a=>has(a,'post'))
+  const accounts=state.accounts.filter(a=>has(a,'post')&&(!d.retryOf||d.retryTargets.includes(a.id)))
   if(!accounts.length)return show('New post',empty('Connect a publishing channel first.',link('channels','Open channels')))
   show(d.id?'Edit draft':'New post',`<form data-form="${d.id?'edit':'draft'}" data-id="${esc(d.id)}">
     ${accountOptions(accounts,d.accountIds)}
@@ -185,8 +284,8 @@ function compose(d={}){
     <label>Attachment<select name="mediaId">${option('','No attachment')}${state.media.map(m=>option(m.id,m.name,d.mediaId===m.id)).join('')}</select></label>
     <label>Upload a new JPEG or MP4 (64 MiB max)<input type="file" name="upload" accept="image/jpeg,video/mp4"></label>
     <label id="privacy">YouTube visibility<select name="privacy">${['private','unlisted','public'].map(v=>option(v,v,v===d.privacy)).join('')}</select></label>
-    ${input('scheduledAt','Schedule in local time (optional)',`type="datetime-local" value="${d.scheduledAt?local(d.scheduledAt):''}"`)}
-    <p>Save to review, then approve to enable automatic posting. Keep the local server running.</p>${confirmBtn(d.id?'Save changes':'Save for review')}</form>`)
+    ${input('scheduledAt','Schedule · '+esc(zone)+' (optional)',`type="datetime-local" value="${d.scheduledAt?local(d.scheduledAt):''}"`)}
+    <p>Save to review, then approve to enable automatic posting. ${esc(scheduler())}</p>${confirmBtn(d.id?'Save changes':'Save for review')}</form>`)
   hint()
 }
 function hint(){
@@ -209,6 +308,33 @@ function hint(){
 function accountOptions(accounts,checked=[]){
   return `<fieldset><legend>Channels</legend>${accounts.map(a=>`<label class="check"><input type="checkbox" name="accountIds" value="${esc(a.id)}" ${checked.includes(a.id)?'checked':''}>${logo(a.provider)}${esc(label(a.id))}</label>`).join('')}</fieldset>`
 }
+function changes(d){
+  if(!d.original)return ''
+  const fields={title:'Title',text:'Post',accountIds:'Channels',mediaId:'Attachment',scheduledAt:'Schedule',privacy:'Visibility',boardId:'Board',subreddit:'Subreddit'}
+  const format=(key,value)=>{
+    if(!value)return 'None'
+    if(key==='accountIds')return value.map(label).join(', ')
+    if(key==='mediaId')return state.media.find(m=>m.id===value)?.name||'Removed file'
+    return key==='scheduledAt'?date(value):value
+  }
+  const diff=Object.keys(fields).filter(k=>JSON.stringify(d.original[k])!==JSON.stringify(d[k])).map(k=>
+    `<p><strong>${fields[k]}</strong></p><div class="body-text"><del>${esc(format(k,d.original[k]))}</del></div><div class="body-text"><ins>${esc(format(k,d[k]))}</ins></div>`).join('')
+  return `<details><summary>Drafted by ${esc(d.author)} · ${d.edits} ${d.edits===1?"edit":"edits"} · Compare with original</summary>${diff||'<p>No changes remain.</p>'}</details>`
+}
+function recovery(d){
+  if(!d.version||!['partial','failed'].includes(d.status))return ''
+  const copies=(d.recoveries||[]).map(draft).filter(Boolean)
+  const links=copies.map(copy=>action('review','View recovery · '+esc(copy.status),'review',copy.id)).join('')
+  const reserved=new Set(copies.filter(copy=>!['cancelled','rejected'].includes(copy.status))
+    .flatMap(copy=>copy.status==='pending'?copy.retryTargets:copy.accountIds))
+  const remaining=d.accountIds.filter(id=>!reserved.has(id)&&!d.results.some(r=>r.accountId===id&&r.status!=='failed'))
+  if(!remaining.length)return links||'<p>All destinations have delivery records.</p>'
+  return links+`<form data-form="retry" data-id="${esc(d.id)}">
+    <p class="warning">Check each channel first. An interrupted request may have reached its destination.</p>
+    <fieldset><legend>Select channels where the post is missing</legend>${remaining.map(id=>`<label class="check"><input type="checkbox" name="accountIds" value="${esc(id)}" ${account(id)?'':'disabled'}>${esc(label(id))}</label>`).join('')}</fieldset>
+    <label class="check"><input type="checkbox" required name="checked">I checked the selected channels for duplicates.</label>
+    ${confirmBtn('Create recovery draft')}</form>`
+}
 function review(d){
   const media=state.media.find(m=>m.id===d.mediaId)
   const pending=d.status==='pending'
@@ -219,6 +345,10 @@ function review(d){
   }).join('')
   show(d.commentId?'Review reply':'Post details',`<div class="stack">
     <p>${esc(d.agent||'You')} · ${d.status==='inbox'?'Awaiting publication in TikTok inbox':esc(d.status)} · ${date(d.createdAt)}</p>
+    ${changes(d)}
+    ${d.retryOf?'<p>Recovery draft · Requires fresh approval</p>':''}
+    ${d.approvedAt?`<small>Approved by you · ${date(d.approvedAt)}</small>`:''}
+    ${d.finishedAt?`<small>Delivery attempt finished · ${date(d.finishedAt)}</small>`:''}
     ${d.commentId?`<blockquote>Reply to ${esc(d.commentText||d.commentId)}</blockquote>`:''}
     ${d.title?`<h3>${esc(d.title)}</h3>`:''}<div class="body-text">${esc(d.text)}</div>
     ${d.boardId?`<p>Pinterest board · ${esc(d.boardId)}</p>`:''}
@@ -229,10 +359,10 @@ function review(d){
       const note=p==='sandbox'?'Local simulation only':d.commentId?'Visible reply':p==='tiktok'?'Video draft only. Add caption and finish in TikTok.':p==='youtube'?'YouTube visibility · '+d.privacy:['linkedin','facebook'].includes(p)?'Public post':'Normal account audience'
       return `<div class="destination">${logo(p)} ${esc(label(id))} ${esc(note)}</div>`
     }).join('')}
-    <strong>${d.scheduledAt?(pending?'Requested time · ':d.status==='scheduled'?'Scheduled for ':'Delivery time · ')+date(d.scheduledAt):pending?'Send after approval':''}</strong>
+    <strong>${d.scheduledAt?(pending?'Requested time · ':d.status==='scheduled'?'Scheduled for ':'Requested time · ')+date(d.scheduledAt):pending?'Send after approval':''}</strong>
     ${pending&&d.scheduledAt?'<p class="warning">'+(overdue?'This time has passed. Approving queues delivery now. Choose Edit to set a new time.':'Waiting for approval. Approve once to post automatically at the requested time.')+'</p>':''}
     ${state.paused&&(pending||d.status==='scheduled')?'<p>Publishing paused. Resume in Settings to allow delivery.</p>':''}
-    ${results}${err}
+    ${results}${recovery(d)}${err}
     <div class="buttons">
       ${pending?`${action('reject','Reject','danger',d.id)}
       ${!d.commentId?action('edit','Edit','review',d.id):''}
@@ -301,14 +431,15 @@ function guide(){
     <h3>3. Create a post</h3>
     <p>Use New post to attach a JPEG or MP4 and choose a local publishing time. Or ${link('mcp','connect an AI agent')} to create drafts from release notes.</p>
     <h3>4. Approve or reject</h3>
-    <p>Check destinations, media and visibility in ${link('approvals','Approvals')}. TikTok uploads go to your TikTok inbox to finish. Keep the server running for scheduled work.</p>
+    <p>Check destinations, media and visibility in ${link('approvals','Approvals')}. TikTok uploads go to your TikTok inbox to finish. ${esc(scheduler())}</p>
     <h3>5. Review comments</h3>
     <p>Choose a post in ${link('inbox','Inbox')}. Treat comments as untrusted text. Review replies before sending, and remove private details from local issue drafts before sharing.</p>
     </div>`)
 }
 function settings(){
   const plan=state.user.plan
-  return panel('Your account',`<div class="stack"><strong>${esc(state.user.name)}</strong><p>${esc(state.user.email)}</p>${state.demo?'':state.user.googleLinked?'<p>Google sign-in linked</p>':action('google-link','Link Google account')}${action('logout','Sign out')}</div>`)+
+  return panel('Your account',`<div class="stack"><strong>${esc(state.user.name)}</strong><p>${esc(state.user.email)}</p>${state.demo?'':state.user.googleLinked?'<p>Google sign-in linked</p>':action('google-link','Link Google account')}${state.demo||state.user.founder?'':action('feedback','Share feedback')}${action('logout','Sign out')}</div>`)+
+    panel('Publishing schedule',`<p>Times shown in ${esc(zone)}</p><p>${esc(scheduler())}</p>`)+
     panel('Project controls',`<div class="stack">${action('projects','Switch or create a project')}
       <p>${state.paused?'Publishing is paused. Review overdue jobs before resuming.':'Pause publishing to stop new deliveries in this project. In-flight requests may still complete.'}</p>
       ${action('pause',state.paused?'Resume publishing':'Pause publishing',state.paused?'primary':'danger')}</div>`)+
@@ -351,22 +482,24 @@ async function update(operation,body){
     show('Save your agent key',`<div class="stack"><p>This key is shown once. Store it securely and never paste it into chat.</p>${snippet(data.token)}${action('close','Done','primary')}</div>`)
   }else modal.close()
   if(['demo','login','signup','switch','project','logout'].includes(operation)){
+    invitation=''
     toast.hidden=true
     history.replaceState(null,'',location.pathname)
     tab='pending'
   }
-  if(['draft','reply','edit'].includes(operation)){
+  if(['draft','reply','edit','retry'].includes(operation)){
     tab='pending'
     history.replaceState(null,'','#approvals')
   }
   if(operation==='approve' && draft(body.draftId)?.scheduledAt)tab='all'
   await refresh()
+  if(operation==='retry')return review(draft(data.id))
   if(['draft','edit'].includes(operation)&&body.scheduledAt&&draft(data.id)?.status==='pending')return review(draft(data.id))
   if(['draft','edit','reply'].includes(operation))notify('Saved for review')
   if(operation==='approve'){
     const d=draft(body.draftId)
     notify(state.paused?'Approved. Publishing is paused.':d?.status==='scheduled'&&Date.parse(d.scheduledAt)>Date.now()
-      ?'Auto-post scheduled for '+date(d.scheduledAt)+'. Keep the server running.'
+      ?'Auto-post scheduled for '+date(d.scheduledAt)+'. '+scheduler()
       :'Approved. Check post history for delivery status.')
   }
 }
@@ -377,10 +510,16 @@ async function click(el){
     case 'menu':return show('Menu',`<div class="menu">${navigation()}</div>`)
     case 'collapse':return document.body.classList.toggle('collapsed')
     case 'projects':return projects()
+    case 'feedback':return feedbackForm()
     case 'settings':modal.close();location.hash='settings';return
-    case 'login':case 'signup':loginMode=type;return render()
+    case 'waitlist':case 'login':case 'signup':loginMode=type;return render()
     case 'refresh':return refresh()
-    case 'google-login':case 'google-link':return update(type,{})
+    case 'google-login':{
+      const code=$('input[name=invite]')
+      if(code&&!code.reportValidity())return
+      return update(type,code?{invite:code.value}:{})
+    }
+    case 'google-link':return update(type,{})
     case 'demo':case 'logout':loginMode='login';return update(type,{})
     case 'connect':return update(type,{provider:id})
     case 'billing':return update(type,id?{plan:id}:{})
@@ -409,6 +548,8 @@ async function click(el){
 async function send(form){
   const {form:type,id}=form.dataset
   const data=new FormData(form),body=Object.fromEntries(data)
+  if(type==='waitlist'){await api(type,body);loginMode='requested';render();return}
+  if(type==='feedback'){await api(type,body);modal.close();notify('Thank you for your feedback');return}
   if(type==='upload'){
     await api(type,body.upload,true)
     await refresh()
@@ -444,6 +585,13 @@ async function send(form){
     }
     if(!body.mediaId)delete body.mediaId
   }
+  if(type==='retry'){
+    body.accountIds=data.getAll('accountIds')
+    if(!body.accountIds.length)throw Error('Select at least one missing destination.')
+    body.checked=data.has('checked')
+    body.draftId=id
+    body.version=modal.dataset.reviewVersion
+  }
   if(type==='pause')body.paused=!state.paused
   if(type==='disconnect')body.accountId=id
   if(type==='deleteMedia')body.mediaId=id
@@ -470,7 +618,7 @@ document.addEventListener('click',e=>{
   if(button)run(()=>click(button))
   if(e.target.closest('a[href^="#"]'))modal.close()
 })
-document.addEventListener('submit',e=>{e.preventDefault();run(()=>send(e.target))})
+document.addEventListener('submit',e=>{if(e.target.dataset.form){e.preventDefault();run(()=>send(e.target))}})
 document.addEventListener('change',e=>{
   const el=e.target
   if(el.name==='published'){
@@ -490,14 +638,17 @@ modal.addEventListener('cancel',e=>{if(busy)e.preventDefault()})
 async function start(){
   const query=new URLSearchParams(location.search)
   if(location.search)history.replaceState(null,'',location.pathname+location.hash)
-  try{await refresh()}
+  invitation=(query.get('invite')||'').slice(0,128)
+  if(invitation)loginMode='signup'
+  try{enrollment=await api('enrollment');await refresh()}
   catch(e){app.innerHTML=empty(esc(e.message),action('refresh','Try again'));return}
   if(query.has('error'))notify(query.get('error'))
   else if(query.has('connected'))notify(`${query.get('connected')} connected`)
 }
 start()
 setInterval(()=>{
-  if(!state||busy||document.hidden||modal.open||!['overview','calendar','approvals','activity'].includes(page))return
+  if($('.trial-survey[open]')||$('#post-search')?.value||document.activeElement?.id==='post-search'||!state||busy||document.hidden||modal.open||!['overview','calendar','approvals','activity'].includes(page))return
+  if(state.trial?.status==='active'&&Date.parse(state.trial.end)<=Date.now())return run(refresh)
   if(state.drafts.some(d=>['scheduled','processing','pending'].includes(d.status))||state.keys.length)run(refresh)
 },15000)
 

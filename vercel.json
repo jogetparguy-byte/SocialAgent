@@ -10,7 +10,6 @@
     {"key":"Content-Security-Policy","value":"default-src 'self'; connect-src 'self' https://wwmbxhmwbawpfgdbxlim.supabase.co; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; img-src 'self' data: blob: https://wwmbxhmwbawpfgdbxlim.supabase.co; media-src 'self' blob: https://wwmbxhmwbawpfgdbxlim.supabase.co; style-src 'self' 'unsafe-inline'; form-action 'self'"}
   ]}],
   "crons":[
-    {"path":"/api/cron/tick","schedule":"* * * * *"},
     {"path":"/api/cron/maintenance","schedule":"15 19 * * *"}
   ]
 }

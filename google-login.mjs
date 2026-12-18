@@ -2,7 +2,7 @@ import {createRemoteJWKSet,jwtVerify} from 'jose'
 import {createHash} from 'node:crypto'
 import {readFileSync,existsSync} from 'node:fs'
 import {join} from 'node:path'
-import {base,dir,local,uid,digest,save,need,remove,check,str} from './store.mjs'
+import {base,dir,local,uid,digest,save,need,remove,check,str,seal,open} from './store.mjs'
 
 function credentials(){
   const file=join(dir,'google-client.json')
@@ -17,10 +17,10 @@ function credentials(){
 }
 const redirect_uri=base+'/auth/google/callback'
 const keys=createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'))
-export async function beginGoogle(res,session){
+export async function beginGoogle(res,session,invite){
   const {client_id}=credentials()
   const state=uid(),nonce=uid(),verifier=uid()+uid(),binding=uid()
-  await save('oauth',{id:digest(state),provider:'google-login',nonce,verifier,binding:digest(binding),session,expires:Date.now()+600000})
+  await save('oauth',{id:digest(state),provider:'google-login',invite:invite?seal({code:str(invite,128)},state):undefined,nonce,verifier,binding:digest(binding),session,expires:Date.now()+600000})
   res.setHeader('Set-Cookie','sa_google='+binding+'; Path=/auth/google/callback; HttpOnly; SameSite=Lax; Max-Age=600'+(base.startsWith('https:')?'; Secure':''))
   const params=new URLSearchParams({client_id,redirect_uri,state,nonce,scope:'openid email profile',response_type:'code',
     code_challenge_method:'S256',code_challenge:createHash('sha256').update(verifier).digest('base64url')})
@@ -43,5 +43,5 @@ export async function finishGoogle(req,params){
   check(p.nonce===flow.nonce&&(!p.azp||p.azp===client_id)&&p.email_verified===true)
   const email=str(p.email,254).toLowerCase()
   check(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))
-  return {sub:str(p.sub,255),email,name:(p.name||email.split('@')[0]).slice(0,60),session:flow.session}
+  return {sub:str(p.sub,255),email,name:(p.name||email.split('@')[0]).slice(0,60),session:flow.session,invite:flow.invite?open(flow.invite,params.get('state')).code:undefined}
 }

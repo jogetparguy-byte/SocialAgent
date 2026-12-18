@@ -1,3 +1,10 @@
+import {trialFor} from './access.mjs'
+async function available(scope){
+  const project=await get('projects',scope)
+  if(!project)return false
+  const trial=project.scope&&await trialFor(project.scope)
+  return !trial||trial.status==='active'
+}
 import {cloud,sql} from './store.mjs'
 import {signedMedia} from './storage.mjs'
 import {more} from './more.mjs'
@@ -21,7 +28,8 @@ export const limits={Free:2,Indie:10,Pro:30,Agency:100}
 export async function allowAccount(user) {
   let n=0
   for(const p of await all('projects',user.id))n+=(await all('accounts',p.id)).filter(a=>a.provider!=='sandbox').length
-  check(n<limits[user.plan],'Channel limit reached for your plan')
+  const trial=await trialFor(user.id)
+  check(n<(trial?3:limits[user.plan]),'Channel limit reached for your plan')
 }
 export async function connectSandbox(scope){
   const existing=(await all('accounts',scope)).find(a=>a.provider==='sandbox')
@@ -34,7 +42,7 @@ export function viewAccount({id,name,provider}){return {id,name,provider}}
 export async function agentFor(raw) {
   if(!raw)return null
   const k=await get('keys',digest(raw))
-  if(!k || !await get('projects',k.scope))return null
+  if(!k || !await available(k.scope))return null
   return {...k,agent:k.name}
 }
 export function member(scope){return {scope,agent:'You',human:true}}
@@ -63,7 +71,7 @@ async function tokenFor(a) {
 }
 export async function upkeep(){
   for(const a of await all('accounts')){
-    if(['threads','instagram'].includes(a.provider))try{await tokenFor(a)}catch{await log(a.scope,'Reconnect '+a.provider+' to renew access')}
+    if(['threads','instagram'].includes(a.provider)&&await available(a.scope))try{await tokenFor(a)}catch{await log(a.scope,'Reconnect '+a.provider+' to renew access')}
   }
 }
 function accessible(p,d){return p.human||d.accountIds.every(id=>p.accountIds.includes(id))}
@@ -94,16 +102,30 @@ async function validateTargets(p,input,reply){
   }
   return ids
 }
-async function draft(p,input,old){
+function revision(d){
+  const {title,text,accountIds,mediaId,scheduledAt,privacy,boardId,subreddit}=d
+  return {title,text,accountIds,mediaId,scheduledAt,privacy,boardId,subreddit}
+}
+function visibleDraft(p,d){
+  if(p.human)return d
+  // A previous version may contain destinations outside this key's scope.
+  const {original,recoveries,retryOf,retryTargets,...current}=d
+  return current
+}
+async function draft(p,input,old,retryOf){
   const reply=Boolean(input.commentId)
   const accountIds=await validateTargets(p,input,reply)
+  if(old?.retryOf)check(accountIds.every(id=>old.retryTargets.includes(id)),'Choose only failed destinations')
   const scheduledAt=input.scheduledAt?Date.parse(input.scheduledAt):null
   check(!input.scheduledAt||Number.isFinite(scheduledAt),'Invalid schedule')
   const privacy=input.privacy||'private'
   check(['private','public','unlisted'].includes(privacy),'Invalid privacy')
   const commentId=reply?str(input.commentId,500):null
   const comment=reply?await need('comments',digest(JSON.stringify([accountIds[0],commentId])),p.scope):null
-  const d=await save('drafts',{scope:p.scope,...(old?{id:old.id,createdAt:old.createdAt}:{}),
+  const d=await save('drafts',{scope:p.scope,...(old?{id:old.id,createdAt:old.createdAt,
+      original:old.original||revision(old),author:old.author||old.agent,editedAt:now(),edits:(old.edits||0)+1,
+      retryOf:old.retryOf,retryTargets:old.retryTargets}:{}),
+    ...(retryOf?{retryOf,retryTargets:accountIds}:{}),
     boardId:input.boardId?str(input.boardId,32):null,subreddit:input.subreddit?str(input.subreddit,21):null,version:uid(),text:str(input.text,5000),title:input.title?str(input.title,150):'',mediaId:reply?null:input.mediaId||null,
     accountIds,commentId,commentText:comment?.text,agent:p.agent,keyId:p.human?null:p.id,
     scheduledAt:scheduledAt?new Date(scheduledAt).toISOString():null,privacy,status:'pending',results:[]})
@@ -118,7 +140,7 @@ export async function call(p,tool,input={}) {
     case 'list_accounts':return (await visible()).map(viewAccount)
     case 'get_capabilities':return (input.accountId?[await account(p,input.accountId)]:await visible()).map(a=>({...viewAccount(a),capabilities:provider(a.provider).capabilities}))
     case 'list_media':return await mediaList(p.scope)
-    case 'list_drafts':return (await all('drafts',p.scope)).filter(d=>accessible(p,d))
+    case 'list_drafts':return (await all('drafts',p.scope)).filter(d=>accessible(p,d)).map(d=>visibleDraft(p,d))
     case 'create_draft':return await draft(p,{...input,commentId:null})
     case 'draft_reply':str(input.commentId,500);return await draft(p,input)
     case 'get_status':
@@ -130,7 +152,7 @@ export async function call(p,tool,input={}) {
         await log(p.scope,p.agent+' requested approval')
         return {id:d.id,status:d.status}
       }
-      return d
+      return visibleDraft(p,d)
     }
     case 'list_comments':
     case 'get_analytics':{
@@ -152,6 +174,23 @@ export async function call(p,tool,input={}) {
 export async function decision(scope,action,input){
   if(cloud)await sql()`select id from socialagent.entries where kind='drafts' and id=${input.draftId} and scope=${scope} for update`
   const d=await need('drafts',input.draftId,scope)
+  if(action==='retry'){
+    check(['partial','failed'].includes(d.status)&&d.version&&input.version===d.version,'Review the latest delivery first',409)
+    check(input.checked===true,'Check the destination for duplicates first')
+    const reserved=new Set()
+    for(const recovery of d.recoveries||[]){
+      const copy=await need('drafts',recovery,scope)
+      if(!['cancelled','rejected'].includes(copy.status)){
+        for(const id of copy.status==='pending'?copy.retryTargets:copy.accountIds)reserved.add(id)
+      }
+    }
+    const eligible=d.accountIds.filter(id=>!reserved.has(id)&&!d.results.some(r=>r.accountId===id&&r.status!=='failed'))
+    const ids=input.accountIds
+    check(Array.isArray(ids)&&ids.length&&ids.every(id=>eligible.includes(id)),'Select only undelivered channels',409)
+    const next=await draft(member(scope),{...d,accountIds:ids,accountId:ids[0],scheduledAt:null},null,d.id)
+    await save('drafts',{...d,recoveries:[...(d.recoveries||[]),next.id]})
+    return next
+  }
   check(d.status===(action==='cancel'?'scheduled':'pending'),'Action no longer available',409)
   if(input.version)check(input.version===d.version,'Draft changed. Reload and review again.',409)
   if(action==='edit'){
@@ -162,6 +201,7 @@ export async function decision(scope,action,input){
     check(d.version===input.version,'Draft changed. Reload and review again.',409)
     for(const id of d.accountIds)await need('accounts',id,scope)
     d.scheduledAt=d.scheduledAt||now()
+    d.approvedAt=now()
     d.status='scheduled'
   }else d.status=action==='cancel'?'cancelled':'rejected'
   await save('drafts',d)
@@ -171,6 +211,7 @@ export async function decision(scope,action,input){
 async function dispatch(d,id){
   const a=await need('accounts',id,d.scope), api=provider(a.provider)
   const token=await tokenFor(a)
+  check(await available(d.scope),'Trial ended',403)
   check(!(await need('projects',d.scope)).paused,'Paused')
   await need('accounts',id,d.scope)
   let payload={boardId:d.boardId,subreddit:d.subreddit,title:d.title,text:d.text,privacy:d.privacy}
@@ -197,10 +238,17 @@ export async function tick(){
   if(busy)return
   busy=true
   try{
+    if(cloud){
+      // Vercel stops this function after 300s. Never replay an uncertain dispatch.
+      const cutoff=new Date(Date.now()-600000).toISOString()
+      await sql()`update socialagent.entries set body=body || '{"status":"failed","interrupted":true}'::jsonb
+        where kind='drafts' and body->>'status'='processing' and body->>'startedAt'<${cutoff}`
+    }
     for(const row of await due()){
       const d=await get('drafts',row.id)
       if(d?.status!=='scheduled'||(await need('projects',d.scope)).paused)continue
       d.status='processing'
+      d.startedAt=now()
       if(cloud){
         const db=sql()
         const claim=await db`update socialagent.entries set body=${db.json(d)}
@@ -213,16 +261,18 @@ export async function tick(){
         catch{d.results.push({accountId:id,status:'failed',error:'Check channel access and remote status before submitting again.'})}
         await save('drafts',d)
       }
+      d.finishedAt=now()
       const errors=d.results.filter(r=>r.error).length
       d.status=errors===0?(d.results.some(r=>r.status==='inbox')?'inbox':'published'):errors===d.accountIds.length?'failed':'partial'
       await save('drafts',d)
       await log(d.scope,d.results.some(r=>r.status==='inbox')?'Check TikTok inbox to finish publishing':'Delivery '+d.status)
     }
+    if(cloud)await save('worker',{id:'tick',lastTick:now()})
   }finally{busy=false}
 }
 export async function recover(){
   for(const d of (await all('drafts')).filter(d=>d.status==='processing')){
-    await save('drafts',{...d,status:'failed'})
+    await save('drafts',{...d,status:'failed',interrupted:true})
     await log(d.scope,'Delivery interrupted. Check remote status before resubmitting.')
   }
 }

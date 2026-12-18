@@ -1,0 +1,25 @@
+.trial-survey,.checkin-report{margin-bottom:22px}
+.trial-survey{background:#f8f7ff;border-radius:14px;border:1px solid #d9d2ff}
+.trial-survey summary,.checkin-report summary{cursor:pointer;font-size:14px;font-weight:650;padding:15px 18px;line-height:1.5}
+.trial-survey summary span{float:right;color:#5236c7}
+.trial-survey form{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;border-top:1px solid #d9d2ff}
+.trial-survey form p,.trial-survey form button{grid-column:1/-1;justify-self:start}
+.trial-survey form [role=alert]{color:#a02542}
+.checkin-days,.checkin-prices{display:flex;gap:10px;flex-wrap:wrap}
+.checkin-days button{padding:10px 12px;background:#f4f3f8;border-radius:8px;font-size:14px}
+.checkin-days button[aria-pressed=true]{background:#5236c7;color:white}
+.checkin-prices{gap:28px;font-size:14px}
+.checkin-prices strong{display:block;font-size:24px;margin:6px 0}
+.checkin-prices small{color:#565367}
+.checkin-report .checkin-answers,.checkin-report .checkin-results{width:100%;overflow-wrap:anywhere}
+.checkin-report summary{padding:12px 0;border-top:1px solid var(--line)}
+.checkin-results div{display:grid;align-items:center;grid-template-columns:1fr 1fr 36px;font-size:13px;gap:12px;margin-block:8px}
+.checkin-results progress{width:100%;accent-color:#6045de}
+.checkin-results p{margin:14px 0 6px}
+.checkin-answers dt{color:#565367;font-size:13px}
+.checkin-answers dd{margin:6px 0 15px;white-space:pre-wrap;font-size:15px}
+@media(max-width:700px){
+  .trial-survey form{grid-template-columns:minmax(0,1fr)}
+  .trial-survey summary span{display:block;float:none;margin-top:6px}
+  .checkin-prices{gap:16px}
+}

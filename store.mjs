@@ -44,7 +44,7 @@ export async function password(input,salt=uid(),hash) {
   const buf=await promisify(scrypt)(input,salt,64,{N:32768,maxmem:64*1024*1024})
   return hash ? timingSafeEqual(buf,Buffer.from(hash,'hex')) : {salt,hash:buf.toString('hex')}
 }
-const db=cloud?null:new (await import('node:sqlite')).DatabaseSync(path.join(dir,'store.sqlite'))
+export const db=cloud?null:new (await import('node:sqlite')).DatabaseSync(path.join(dir,'store.sqlite'))
 db?.exec(`PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS entries(kind TEXT, id TEXT, scope TEXT, body TEXT, PRIMARY KEY(kind,id));
 CREATE INDEX IF NOT EXISTS scoped ON entries(kind,scope);
@@ -89,12 +89,38 @@ export function userByEmail(email) {
   return row && JSON.parse(row.body)
 }
 export function due(){
-  if(cloud)return sql()`select body from socialagent.entries where kind='drafts' and body->>'status'='scheduled' and body->>'scheduledAt'<=${now()} order by body->>'scheduledAt' limit 10`.then(rows=>rows.map(r=>r.body))
-  return db.prepare("SELECT body FROM entries WHERE kind='drafts' AND json_extract(body,'$.status')='scheduled' AND json_extract(body,'$.scheduledAt')<=? ORDER BY rowid").all(now()).map(r=>JSON.parse(r.body))
+  if(cloud)return sql()`select d.body from socialagent.entries d
+    join socialagent.entries p on p.kind='projects' and p.id=d.scope
+    where d.kind='drafts' and d.body->>'status'='scheduled' and d.body->>'scheduledAt'<=${now()}
+    and coalesce(p.body->>'paused','false')='false'
+    and not exists(select 1 from socialagent.entries t where t.kind='trials' and t.id=p.scope
+      and (t.body->>'cancelled'='true' or t.body->>'end'<=${now()}))
+    order by d.body->>'scheduledAt',d.seq limit 10`.then(rows=>rows.map(r=>r.body))
+  return db.prepare(`SELECT d.body FROM entries d JOIN entries p ON p.kind='projects' AND p.id=d.scope
+    WHERE d.kind='drafts' AND json_extract(d.body,'$.status')='scheduled'
+    AND json_extract(d.body,'$.scheduledAt')<=? AND NOT coalesce(json_extract(p.body,'$.paused'),0)
+    AND NOT EXISTS(SELECT 1 FROM entries t WHERE t.kind='trials' AND t.id=p.scope
+      AND (json_extract(t.body,'$.cancelled')=1 OR json_extract(t.body,'$.end')<=?))
+    ORDER BY json_extract(d.body,'$.scheduledAt'),d.rowid LIMIT 10`).all(now(),now()).map(r=>JSON.parse(r.body))
 }
 
 export function userByGoogle(sub) {
   if(cloud)return sql()`select body from socialagent.entries where kind='users' and body->>'googleSub'=${sub}`.then(([r])=>r?.body)
   const row=db.prepare("SELECT body FROM entries WHERE kind='users' AND json_extract(body,'$.googleSub')=?").get(sub)
   return row && JSON.parse(row.body)
+}
+
+// One row per participant. Keep account credentials and post content out of the result.
+export async function founderRows(ownerId){
+  const table=cloud?'socialagent.entries':'entries'
+  const query=`select u.body->>'createdAt' as joined, f.body as answer,
+    exists(select 1 from ${table} s where s.kind='sessions' and s.scope=u.id
+      and cast(s.body->>'expires' as bigint)>$2) as active,
+    exists(select 1 from ${table} p join ${table} a on a.scope=p.id
+      where p.kind='projects' and p.scope=u.id and a.kind='accounts' and a.body->>'provider'<>'sandbox') as connected,
+    exists(select 1 from ${table} p join ${table} d on d.scope=p.id
+      where p.kind='projects' and p.scope=u.id and d.kind='drafts' and d.body->>'status'='published') as published
+    from ${table} u left join ${table} f on f.kind='feedback' and f.id=u.id
+    where u.kind='users' and u.id<>$1 and coalesce(cast(u.body->>'demo' as text),'false') not in ('true','1')`
+  return cloud?sql().unsafe(query,[ownerId,Date.now()]):db.prepare(query).all({$1:ownerId,$2:Date.now()})
 }

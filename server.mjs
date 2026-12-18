@@ -1,3 +1,6 @@
+import {joinWaitlist,manage,listAccess,redeem,trialFor,enabled,isOpen} from './access.mjs'
+import {surveyState,submitSurvey,surveyReport} from './surveys.mjs'
+import {isFounder,dashboard,feedback} from './founder.mjs'
 import {cloud,sql,transaction} from './store.mjs'
 import {throttleCloud,cleanup} from './postgres.mjs'
 import {startUpload,finishUpload,deleteMedia,signedMedia,clearUploads} from './storage.mjs'
@@ -57,6 +60,15 @@ async function project(user,name){
   await log(p.id,'Created '+p.name)
   return p.id
 }
+const ownerEmail=process.env.SOCIALAGENT_ADMIN_EMAIL?.trim().toLowerCase()
+async function register(profile,invite){
+  const id=uid()
+  if(enabled){
+    if(profile.email===ownerEmail)check(profile.googleSub,'Use Google sign-in',403)
+    else await redeem(profile.email,invite,id)
+  }
+  return save('users',{...profile,id,plan:'Free'})
+}
 async function auth(req,res,action,b){
   let user,projectId
   if(action==='demo'){
@@ -76,7 +88,7 @@ async function auth(req,res,action,b){
     if(action==='signup'){
       const credentials=await password(b.password)
       check(!await userByEmail(email),'Email unavailable',409)
-      user=await save('users',{email,name:str(b.name,60),...credentials,plan:'Free'})
+      user=await register({email,name:str(b.name,60),...credentials},b.invite)
       projectId=await project(user,'My workspace')
     }else{
       const ok=await password(b.password,user?.salt,user?.hash)
@@ -87,19 +99,20 @@ async function auth(req,res,action,b){
   await signIn(req,res,user,projectId,action,'password')
   return {projectId}
 }
-async function signIn(req,res,user,projectId,event,method){
+async function signIn(req,res,user,projectId,event,method,identity){
   const token=uid()
   await remove('sessions',sessionId(req))
-  await save('sessions',{id:digest(token),scope:user.id,projectId,expires:Date.now()+604800000})
+  await save('sessions',{id:digest(token),scope:user.id,projectId,googleEmail:identity?.email,googleSub:identity?.sub,expires:Date.now()+604800000})
   if(cloud&&!user.demo)await sql()`insert into socialagent.signins(user_id,event,method) values(${user.id},${event},${method})`
   cookie(res,token)
 }
-async function state(user,p){
+async function state(user,p,s,trial){
   const scope=p.id
-  return {user:{googleLinked:!!user.googleSub,name:user.name,email:user.email,plan:user.plan},projectId:scope,projects:await all('projects',user.id),paused:p.paused,
+  return {trial,survey:trial?await surveyState(user,trial):null,earlyAccess:enabled,user:{founder:isFounder(user,s),googleLinked:!!user.googleSub,name:user.name,email:user.email,plan:trial?'Trial':user.plan},projectId:scope,projects:await all('projects',user.id),paused:p.paused,
+    lastTick:cloud?(await get('worker','tick'))?.lastTick:null,
     directUpload:cloud,demo:!!user.demo,providers:Object.entries(channels).map(([id,c])=>({id,name:c.name,capabilities:c.capabilities,configured:c.configured&&(!user.demo||id==='sandbox')})),
     accounts:(await all('accounts',scope)).map(viewAccount),drafts:await all('drafts',scope),media:await mediaList(scope),keys:await all('keys',scope),
-    activity:await all('activity',scope,100),mcpUrl:base+'/mcp',billingEnabled:billingEnabled&&!user.demo}
+    activity:await all('activity',scope,100),mcpUrl:base+'/mcp',billingEnabled:billingEnabled&&!user.demo&&!trial}
 }
 async function connect(user,s,id){
   const scope=s.projectId
@@ -113,6 +126,8 @@ async function connect(user,s,id){
 }
 async function callback(req,url,id){
   const s=await session(req),state=await need('oauth',digest(url.searchParams.get('state')||''),s.projectId)
+  const trial=await trialFor(s.scope)
+  check(!trial||trial.status==='active','Trial ended',403)
   check(s.id===state.session&&state.provider===id&&state.expires>Date.now(),'Invalid OAuth state')
   await remove('oauth',state.id)
   const result=await provider(id).exchange({iss:url.searchParams.get('iss'),code:str(url.searchParams.get('code'),4096),redirectUri:base+'/oauth/callback/'+id,verifier:state.verifier})
@@ -164,6 +179,7 @@ async function sendFile(req,res,file,mime){
 async function action(req,res,route,s,user,p,b){
   const scope=p.id
   switch(route){
+    case 'feedback':return feedback(user,b)
     case 'logout':await remove('sessions',s.id);cookie(res,'',0);return {}
     case 'project':
     case 'switch':{
@@ -192,7 +208,7 @@ async function action(req,res,route,s,user,p,b){
     }
     case 'draft':case 'reply':case 'analytics':case 'comments':
       return call(member(scope),{draft:'create_draft',reply:'draft_reply',analytics:'get_analytics',comments:'list_comments'}[route],b)
-    case 'edit':case 'approve':case 'reject':case 'cancel':return transaction(()=>decision(scope,route,b))
+    case 'retry':case 'edit':case 'approve':case 'reject':case 'cancel':return transaction(()=>decision(scope,route,b))
     case 'key':{
       const name=str(b.name,60)
       check(Array.isArray(b.accountIds)&&b.accountIds.length,'Select a channel')
@@ -238,13 +254,17 @@ async function route(req,res){
         }
         if(!user){
           if(await userByEmail(identity.email))return '/?error=Sign+in+with+your+password+once,+then+link+Google+in+Settings.'
-          user=await save('users',{name:identity.name,email:identity.email,googleSub:identity.sub,plan:'Free'})
+          user=await register({name:identity.name,email:identity.email,googleSub:identity.sub},identity.invite)
           await project(user,'My workspace')
         }
-        await signIn(req,res,user,(await all('projects',user.id))[0].id,event,'google')
+        await signIn(req,res,user,(await all('projects',user.id))[0].id,event,'google',identity)
       })
       return redirect(res,target||'/')
-    }catch{res.removeHeader('Set-Cookie');return redirect(res,'/?error=Google+sign-in+failed.+Try+again+with+the+correct+Google+account.')}
+    }catch(error){
+      res.removeHeader('Set-Cookie')
+      if(enabled&&error.status===403)return redirect(res,'/?error=Use+your+invitation+link+and+the+matching+Google+account.')
+      return redirect(res,'/?error=Google+sign-in+failed.+Try+again+with+the+correct+Google+account.')
+    }
   }
   if(pathname==='/bluesky-client.json'&&req.method==='GET')return json(res,blueskyClient)
   if(pathname==='/mcp'){
@@ -268,13 +288,21 @@ async function route(req,res){
   }
   if(pathname.startsWith('/api/')){
     const key=pathname.slice(5)
+    if(req.method==='GET'&&key==='enrollment')return json(res,{enabled,open:enabled&&await isOpen()})
     if(req.method==='POST'){
       check(!req.headers.origin||req.headers.origin===base,'Invalid origin',403)
+      if(key==='waitlist'){
+        check(enabled,'Waitlist unavailable',404)
+        await throttle('waitlist'+clientIp(req),10)
+        const {name,email}=await parse(req)
+        await joinWaitlist({name,email})
+        return json(res)
+      }
       if(key==='google-login'||key==='google-link'){
         await throttle('auth'+clientIp(req),20)
         check(req.headers.origin===base,'Invalid origin',403)
-        await parse(req)
-        return json(res,await beginGoogle(res,key==='google-link'?(await session(req)).id:null))
+        const {invite}=await parse(req)
+        return json(res,await beginGoogle(res,key==='google-link'?(await session(req)).id:null,key==='google-login'?invite:null))
       }
       if(['signup','login','demo'].includes(key)){
         await throttle('auth'+clientIp(req),20)
@@ -283,7 +311,32 @@ async function route(req,res){
       }
     }
     const s=await session(req),user=await need('users',s.scope),p=await need('projects',s.projectId,user.id)
-    if(req.method==='GET'&&key==='state')return json(res,await state(user,p))
+    if(req.method==='GET'&&key==='founder')return json(res,await dashboard(user,s))
+    if(key==='access'||key==='surveys'){
+      check(isFounder(user,s),'Access denied',403)
+      if(key==='surveys'){
+        check(req.method==='GET','GET required',405)
+        return json(res,await surveyReport(url.searchParams.get('day')))
+      }
+      check(enabled,'Early access unavailable',409)
+      if(req.method==='GET')return json(res,{...await listAccess(),base})
+      check(req.method==='POST','POST required',405)
+      return json(res,await manage(await parse(req)))
+    }
+    const trial=await trialFor(user.id)
+    if(req.method==='GET'&&key==='state')return json(res,await state(user,p,s,trial))
+    if(trial&&req.method==='POST'){
+      if(key==='approve'&&trial.status==='active'){
+        const survey=await surveyState(user,trial)
+        check(!survey?.due,'Complete your trial check-in before approving a post.',409)
+      }
+      check(key!=='billing','No billing during early access',403)
+      check(trial.status==='active'||['logout','switch','disconnect','revoke','cancel','deleteMedia','feedback'].includes(key),'Trial ended. Your workspace is read-only.',403)
+    }
+    if(key==='survey'&&req.method==='POST'){
+      check(trial?.status==='active','No active trial',403)
+      return json(res,await submitSurvey(user,trial,await parse(req)))
+    }
     if(['GET','HEAD'].includes(req.method)&&key.startsWith('media/')){
       const m=await need('media',key.slice(6),p.id)
       return cloud?redirect(res,await signedMedia(m)):sendFile(req,res,path.join(dir,m.id),m.mime)
