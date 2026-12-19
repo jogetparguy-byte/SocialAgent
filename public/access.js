@@ -16,10 +16,12 @@ function trialInfo(row){
 }
 
 function participant(row){
+  const delivery={sent:'Sent',sending:'Sending…',unknown:'Check Gmail Sent before issuing another code.'}
+  const mail=row.mail?'<strong>'+delivery[row.mail]+'</strong>':button('sendInvitation','Send invitation email','primary')
   const actions={
     pending:button('approve','Approve')+button('reject','Reject','danger'),
     rejected:button('approve','Approve'),
-    invited:button('reissue','New code')+button('revoke','Revoke','danger'),
+    invited:mail+button('reissue','New code')+button('revoke','Revoke','danger'),
     active:button('extend','Extend')+button('cancel','Cancel trial','danger'),
     expired:button('extend','Extend')+button('cancel','Cancel trial','danger'),
     cancelled:''
@@ -46,6 +48,12 @@ export async function mountAccess(target,api){
         ${button('limit','Save limit')}
         ${button('toggle','Close waitlist')}
       </div>
+      <details class="ea-invites">
+        <summary class="ea-mail"></summary>
+        <p>Sign in as socialagentteam@gmail.com and <a target="_blank" rel="noopener noreferrer" href="https://myaccount.google.com/apppasswords">create a Google App Password</a> for SelaSend. Requires 2-Step Verification.</p>
+        <label>Google App Password<input type="password" autocomplete="off" maxlength="24"></label>
+        ${button('connectGmail','Connect Gmail')}
+      </details>
       <div class="ea-filters"><label>Find a participant<input type="search" placeholder="Name, email or goal"></label>
         <label>Status<select></select></label>
         ${Object.entries(questions).map(([key,[label,,options]])=>`<label>${label}<select data-field="${key}"><option value="">All</option>${options.map(o=>`<option>${o}</option>`).join('')}</select></label>`).join('')}
@@ -93,7 +101,7 @@ export async function mountAccess(target,api){
     codes.hidden=!invitations.length
     if(!invitations.length){codes.replaceChildren();return}
     codes.innerHTML=`<strong>Save these invitations before leaving</strong>
-      <p>Codes appear here once. Send each link privately to its matching email. No email has been sent.</p>
+      <p>Codes appear here once. Send each link privately to its matching email. Use Send invitation email on the participant’s row to send from Gmail.</p>
       ${invitations.map((invite,index)=>`<div data-code="${index}">
         <b>${escape(invite.email)}</b><code>${escape(invite.code)}</code>
         <div class="ea-actions">${button('code','Copy code')}${button('link','Copy link')}</div>
@@ -104,6 +112,7 @@ export async function mountAccess(target,api){
   }
   async function reload(){
     data=await api('access')
+    find('.ea-mail').textContent=(data.connected?'Gmail connected':'Set up invitation email')+' · socialagentteam@gmail.com'
     const status=filter.value
     filter.innerHTML=`<option value="">All (${data.rows.length})</option>`+
       Object.entries(statuses).map(([key,label])=>`<option value="${key}">${label} (${data.rows.filter(r=>r.status===key).length})</option>`).join('')
@@ -145,6 +154,38 @@ export async function mountAccess(target,api){
       const result=codes.querySelector('[role=status]')
       try{await navigator.clipboard.writeText(text);result.textContent='Copied to clipboard.'}
       catch{result.textContent='Clipboard unavailable. Select the code above and copy it manually.'}
+      return
+    }
+    if(action==='connectGmail'){
+      const input=find('[type=password]')
+      const password=input.value
+      input.value=''
+      await api('access',{action,password})
+      await reload()
+      find('details').open=false
+      notice.textContent='Gmail connected.'
+      return
+    }
+    if(action==='sendInvitation'){
+      if(!data.connected){
+        find('details').open=true
+        find('[type=password]').focus()
+        return
+      }
+      const id=el.closest('li').dataset.row
+      const row=data.rows.find(r=>r.id===id)
+      let code=invitations.find(i=>i.id===id)?.code
+      if(row.needsCode&&!code){
+        code=prompt('Paste the original code for '+row.email+' to send it. If lost, cancel and choose New code.')
+        if(!code)return
+      }
+      el.disabled=true
+      el.textContent='Sending…'
+      try{
+        const result=await api('access',{action,id,code})
+        row.mail=result.status
+        notice.textContent=result.status==='sent'?'Invitation sent to '+row.email:'Check Gmail Sent before issuing another code.'
+      }finally{renderList()}
       return
     }
     let body

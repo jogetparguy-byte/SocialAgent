@@ -86,3 +86,35 @@ test('Email-bound single redemption and exact 30-day window, extension, expiry a
   assert.equal((await listAccess()).used,1)
   await assert.rejects(act('approve',[id2]),{status:409})
 })
+
+test('Invitation delivery uses the approved code and recipient once, including concurrent clicks',async()=>{
+  const {sendInvitation}=await import('./access.mjs')
+  const address='invite@example.org',recipient=digest(address)
+  await configure(true,10)
+  await apply(address,'Casey')
+  const {invitations:[{code}]}=await act('approve',[recipient])
+  assert(!JSON.stringify(get('waitlist',recipient)).includes(code))
+  const messages=[]
+  const mailer={async sendMail(message){
+    messages.push(message)
+    return {accepted:[address]}
+  }}
+  const send=()=>sendInvitation(recipient,null,mailer)
+  const attempts=await Promise.allSettled([send(),send()])
+  assert.equal(attempts.filter(r=>r.status==='fulfilled').length,1)
+  assert.equal(messages.length,1)
+  assert.equal(messages[0].from.address,'socialagentteam@gmail.com')
+  assert.deepEqual(messages[0].envelope.to,[address])
+  assert(messages[0].text.includes(code))
+  assert(messages[0].text.includes('Hi Casey,'))
+  assert.equal((await listAccess()).rows.find(r=>r.id===recipient).mail,'sent')
+  await assert.rejects(send(),{status:409})
+  const {invitations:[replacement]}=await act('reissue',[recipient])
+  const row=get('waitlist',recipient)
+  delete row.boxed
+  save('waitlist',row)
+  await assert.rejects(sendInvitation(recipient,code,mailer))
+  await sendInvitation(recipient,replacement.code,mailer)
+  await act('revoke',[recipient])
+  await assert.rejects(send(),{status:409})
+})
