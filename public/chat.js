@@ -1,4 +1,4 @@
-const ports = [41991, 41992, 41993, 41994]
+export const ports = [41991, 41992, 41993, 41994]
 const panel = document.createElement('dialog')
 panel.id = 'agent-chat'
 panel.setAttribute('aria-label', 'Agent chat')
@@ -10,7 +10,7 @@ panel.innerHTML = `
   </div>
   <div class="chat-status" role="status">Agent Offline</div>
   <div class="chat-feed" role="log" aria-label="Messages"></div>
-  <a href="#agents">Connect Codex CLI</a>
+  <a href="#mcp">Connect Codex CLI</a>
   <form>
     <textarea maxlength="8000" rows="3" required placeholder="Message Codex" aria-label="Message Codex"></textarea>
     <div class="chat-files"></div>
@@ -105,7 +105,12 @@ export function syncChat(state) {
   }
 }
 
-export function openChat() {
+export function openChat(keyId) {
+  if (keyId && keyId !== agent) {
+    select.value = keyId
+    agent = select.value
+    reset()
+  }
   panel.showModal()
   controls()
   check()

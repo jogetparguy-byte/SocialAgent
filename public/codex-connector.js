@@ -4,32 +4,41 @@ import {promisify} from 'node:util'
 import {spawn, execFile} from 'node:child_process'
 import {createHash, randomUUID} from 'node:crypto'
 import {createInterface} from 'node:readline'
-import {mkdtemp, writeFile, rm} from 'node:fs/promises'
+import {mkdtemp, writeFile, rm, readFile, rename} from 'node:fs/promises'
 import {join, extname} from 'node:path'
 import {tmpdir} from 'node:os'
 
 const origin = new URL(process.env.SOCIALAGENT_ORIGIN).origin
-const token = process.env.SOCIALAGENT_TOKEN
-if (!/^sa_[A-Za-z0-9_-]{64}$/.test(token || '') || !(origin.startsWith('https://') || /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin))) {
-  throw Error('Set SOCIALAGENT_ORIGIN and SOCIALAGENT_TOKEN before starting Codex.')
+const desktop = process.argv[2] === '--desktop'
+const credential = 'connection.json'
+const validKey = value => /^sa_[A-Za-z0-9_-]{64}$/.test(value || '')
+const digest = value => createHash('sha256').update(value).digest('hex')
+let token = process.env.SOCIALAGENT_TOKEN
+if (desktop) {
+  const saved = await readFile(credential, 'utf8').then(JSON.parse).catch(() => null)
+  token = saved?.origin === origin ? saved.token : null
 }
-const keyId = createHash('sha256').update(token).digest('hex')
-const session = randomUUID()
+if ((!desktop && !validKey(token)) || !(origin.startsWith('https://') || /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin))) {
+  throw Error('Check your SocialAgent configuration.')
+}
+let keyId = validKey(token) ? digest(token) : null
+let session = randomUUID()
+let pairing = false
 let thread, active, listening = false
 const server = createServer(handle)
-const input = createInterface({input: process.stdin})
+const input = desktop ? null : createInterface({input: process.stdin})
 
 const execute = promisify(execFile)
 const privateApp = origin === 'https://socialagent-irsyad1.vercel.app'
 
 // Use the operator's Vercel login only for the protected pilot deployment.
 // Never put agent keys or message contents in the command line.
-async function protectedRpc(message) {
+async function protectedRpc(message, bearer) {
   const dir = await mkdtemp(join(tmpdir(), 'sa-mcp-'))
   try {
     const headers = join(dir, 'headers')
     const body = join(dir, 'body')
-    await writeFile(headers, 'Authorization: Bearer ' + token, {mode:0o600})
+    await writeFile(headers, 'Authorization: Bearer ' + bearer, {mode:0o600})
     await writeFile(body, JSON.stringify(message), {mode:0o600})
     const {stdout} = await execute('vercel', ['curl', '/mcp', '--deployment', origin,
       '--scope', 'irsyad1', '--', '-sfS', '--max-time', '15', '-H', '@' + headers,
@@ -41,11 +50,11 @@ async function protectedRpc(message) {
   }
 }
 
-async function rpc(message) {
-  if (privateApp) return protectedRpc(message)
+async function rpc(message, bearer = token) {
+  if (privateApp) return protectedRpc(message, bearer)
   const response = await fetch(origin + '/mcp', {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(20000),
-    headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + token},
+    headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + bearer},
     body: JSON.stringify(message)
   })
   if (!response.ok) throw Error('MCP unavailable')
@@ -53,7 +62,7 @@ async function rpc(message) {
 }
 
 // Codex owns this process. Only open the local chat after its MCP handshake.
-input.on('line', async line => {
+input?.on('line', async line => {
   let request
   try {
     request = JSON.parse(line)
@@ -82,10 +91,11 @@ function stop() {
   active?.abort()
   server.close()
   server.closeAllConnections()
-  input.close()
+  input?.close()
   process.stdin.destroy()
 }
-input.once('close', stop)
+input?.once('close', stop)
+if (desktop) listen(41991)
 process.once('SIGTERM', stop)
 process.once('SIGINT', stop)
 
@@ -94,7 +104,7 @@ async function handle(req, res) {
     res.writeHead(code, {'Content-Type':'application/json', 'Cache-Control':'no-store'})
     res.end(JSON.stringify(data))
   }
-  if (req.url === '/mcp' && req.method === 'POST' && !req.headers.origin &&
+  if (keyId && req.url === '/mcp' && req.method === 'POST' && !req.headers.origin &&
       req.headers.authorization === 'Bearer ' + token) {
     try {
       const message = await new Response(req).json()
@@ -108,8 +118,41 @@ async function handle(req, res) {
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST')
   res.setHeader('Access-Control-Allow-Private-Network', 'true')
   if (req.method === 'OPTIONS') return send(204)
-  if (req.method === 'GET' && req.url === '/status') return send(200, {keyId, session})
-  if (req.method !== 'POST' || req.url !== '/chat' || req.headers['x-socialagent'] !== session) return send(403)
+  if (req.method === 'GET' && req.url === '/status') return send(200, {keyId, session, desktop})
+  if (req.method !== 'POST' || req.headers['x-socialagent'] !== session) return send(403)
+  if (desktop && req.url === '/pair') {
+    if (active || pairing) return send(409, {error:'Wait for the current request to finish.'})
+    if (!(Number(req.headers['content-length']) <= 256)) return send(413)
+    pairing = true
+    try {
+      const candidate = await new Response(req).text()
+      if (!validKey(candidate)) return send(400)
+      try {
+        await execute('codex', ['login', 'status'], {timeout:8000})
+      } catch {
+        return send(401, {error:'Sign in to Codex CLI on this computer, then try again.'})
+      }
+      const ping = await rpc({jsonrpc:'2.0', id:1, method:'ping'}, candidate)
+      if (!ping?.result) throw Error()
+      const temp = credential + '.' + randomUUID()
+      try {
+        await writeFile(temp, JSON.stringify({origin, token:candidate}), {mode:0o600, flag:'wx'})
+        await rename(temp, credential)
+      } finally {
+        await rm(temp, {force:true}).catch(() => {})
+      }
+      token = candidate
+      keyId = digest(token)
+      session = randomUUID()
+      thread = undefined
+      return send(200, {keyId})
+    } catch {
+      return send(503, {error:privateApp ? 'Check your Vercel CLI project access and try again.' : 'Could not verify access. Try again.'})
+    } finally {
+      pairing = false
+    }
+  }
+  if (!keyId || pairing || req.url !== '/chat') return send(403)
   if (active) return send(409, {error:'Codex is busy. Try again shortly.'})
   if (!(Number(req.headers['content-length']) <= 26 * 1024 ** 2)) return send(413)
   const controller = new AbortController()
@@ -155,7 +198,7 @@ async function runCodex(dir, message, files, controller) {
   }
   args.push('-')
   const child = spawn('codex', args, {
-    cwd: dir, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(180000)]),
+    cwd: dir, env:{...process.env, SOCIALAGENT_TOKEN:token}, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(180000)]),
     stdio: ['pipe', 'pipe', 'ignore']
   })
   const finished = new Promise(resolve => {

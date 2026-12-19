@@ -1,3 +1,4 @@
+import {findConnector,connect,installer} from './connect.js'
 import {syncChat,openChat} from './chat.js'
 import {mountAccess} from './access.js'
 import {mountSurvey,mountReport} from './surveys.js'
@@ -183,6 +184,7 @@ function render(){
   if(page==='founder'&&!state?.user.founder)page='overview'
   document.title=`${state?routes[page][1]:'Sign in'} · SocialAgent`
   if(!state){app.innerHTML=auth();return}
+  if(location.hash==='#connect-codex'){approval().catch(e=>notify(e.message));return}
   const body={founder:()=>'<div id="founder">Loading dashboard…</div>',overview,approvals,calendar,inbox:()=>report('comments'),analytics:()=>report('analytics'),channels,agents,mcp,activity,guide,settings}
   app.innerHTML=`<aside>${navigation()}</aside>
   <main><header>${action('menu',icon('list'),'mobile tool','','Open menu')}${action('collapse',icon('sidebar-simple'),'desktop tool','','Toggle sidebar')}
@@ -392,7 +394,7 @@ function agents(){
   return panel('Agent keys',state.keys.map(k=>`<div class="channel">${agent(k.name)}<div>${esc(k.name)}
     <small>${esc(k.scopes.join(' · '))}</small><small>${esc(k.accountIds.map(acctName).join(', '))}</small></div>
     ${action('revoke','Revoke','danger',k.id)}</div>`).join('')||empty('No agents have access to this project.'),
-    action('new-key',icon('plus')+'New key','text'))+mcp()
+    action('new-key',icon('plus')+'New key','text'))+manualSetup()
 }
 function newKey(){
   if(!state.accounts.length)return show('New agent key',empty('Connect a channel first.',link('channels','Open channels')))
@@ -407,7 +409,92 @@ function newKey(){
 function snippet(code){
   return `<div class="snippet"><pre>${esc(code)}</pre>${action('copy',icon('copy'),'tool','','Copy')}</div>`
 }
+let connectTab
 function mcp(){
+  return panel('Codex CLI',`<div class="codex-setup">
+    ${img('codex-color')}
+    <p>Chat with your own Codex account and prepare posts for review.</p>
+    ${action('connect-codex','Connect Codex','primary')}
+  </div>`)
+}
+
+async function approval(){
+  const root = document.createElement('main')
+  root.className='codex-approval'
+  app.replaceChildren(root)
+  document.title='Connect Codex · SocialAgent'
+  const draw = html => {
+    root.innerHTML=panel('Connect Codex',`<div class="stack">${html}</div>`)
+  }
+  if(!state.accounts.length){
+    draw(`<p>Connect a channel before giving Codex access.</p>${link('channels','Connect a channel','primary')}`)
+    return
+  }
+  draw('<p role="status">Looking for Codex on this computer…</p>')
+  let connector
+  try {
+    connector=await findConnector()
+  } catch {
+    draw(`<p>Install the connector once on your Linux computer. It starts automatically when you sign in.</p>
+      ${action('install-codex','Download for Linux','primary')}
+      <p>Open SocialAgent-Linux.sh and choose Run in Terminal. Return here when it finishes.</p>
+      <small>Requires systemd, Node.js 24+ and Codex CLI.${location.hostname==='socialagent-irsyad1.vercel.app'?' This private pilot also requires Vercel CLI with project access.':''} Allow local network access if prompted.</small>
+      ${action('retry-codex','Check again','text')}${err}`)
+    const retryOnFocus=()=>{
+      if(root.isConnected && !busy)run(approval)
+    }
+    window.addEventListener('focus',retryOnFocus,{once:true})
+    return
+  }
+  if(!root.isConnected)return
+  const existing=state.keys.find(key=>key.id===connector.keyId)
+  if(existing)return finishConnection(existing.id)
+  const project=state.projects.find(p=>p.id===state.projectId)
+  draw(`<form data-form="pair">
+    <p>Allow Codex on this computer to read drafts and media, and prepare posts and replies. You approve publishing.</p>
+    <strong>${esc(project?.name)}</strong><small>${esc(state.user.email)}</small>
+    ${accountOptions(state.accounts,state.accounts.length===1?[state.accounts[0].id]:[])}
+    ${connector.keyId?'<p>This replaces the connection on this computer.</p>':''}
+    ${err}<div class="buttons">${action('cancel-codex','Cancel')}${submit('Allow')}</div>
+    <small role="status"></small>
+  </form>`)
+  root.querySelector('form').onsubmit=event=>{
+    event.preventDefault()
+    event.stopPropagation()
+    const form=event.currentTarget
+    run(async()=>{
+      const accountIds=new FormData(form).getAll('accountIds')
+      if(!accountIds.length)throw Error('Choose a channel.')
+      const status=form.querySelector('[role=status]')
+      status.textContent='Checking Codex and channel access…'
+      try {
+        const keyId=await connect(connector,accountIds,api)
+        await finishConnection(keyId)
+      } finally { status.textContent='' }
+    })
+  }
+}
+
+async function finishConnection(keyId){
+  if(window.opener && !window.opener.closed){
+    window.opener.postMessage({type:'codex-connected',keyId},location.origin)
+    window.close()
+    return
+  }
+  history.replaceState(null,'','#mcp')
+  await refresh()
+  openChat(keyId)
+}
+window.addEventListener('message',event=>{
+  if(!connectTab || event.origin!==location.origin || event.source!==connectTab || event.data?.type!=='codex-connected')return
+  connectTab=null
+  run(async()=>{
+    await refresh()
+    if(state?.keys.some(key=>key.id===event.data.keyId))openChat(event.data.keyId)
+  })
+})
+
+function manualSetup(){
   return panel('Connect an MCP client',`<div class="stack">
     <p>Generate a separate key for each agent in ${link('agents','AI agents')}. Set SOCIALAGENT_TOKEN in your client environment. Keep it out of chats and version control.</p>
     <h3>Endpoint</h3>${snippet(state.mcpUrl)}
@@ -488,7 +575,7 @@ async function update(operation,body){
   if(['demo','login','signup','switch','project','logout'].includes(operation)){
     invitation=''
     toast.hidden=true
-    history.replaceState(null,'',location.pathname)
+    if(location.hash!=='#connect-codex' || operation==='logout')history.replaceState(null,'',location.pathname)
     tab='pending'
   }
   if(['draft','reply','edit','retry'].includes(operation)){
@@ -510,6 +597,16 @@ async function update(operation,body){
 async function click(el){
   const {action:type,id}=el.dataset
   switch(type){
+    case 'connect-codex':
+      connectTab=window.open('/#connect-codex','_blank')
+      if(!connectTab)location.hash='connect-codex'
+      return
+    case 'cancel-codex':
+      if(window.opener)window.close()
+      else location.hash='mcp'
+      return
+    case 'install-codex':return installer()
+    case 'retry-codex':return approval()
     case 'chat':return openChat()
     case 'close':return modal.close()
     case 'menu':return show('Menu',`<div class="menu">${navigation()}</div>`)
