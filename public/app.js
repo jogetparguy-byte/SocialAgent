@@ -9,7 +9,7 @@ let state, page, busy=false, toastTimer, loginMode='login', tab='pending', month
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const icon = name => `<svg aria-hidden="true" fill="currentColor"><use href="/icons.svg#${name}"></use></svg>`
 const img = (name,alt='') => `<img src="/assets/${name}.svg" alt="${esc(alt)}">`
-const brand = `<div class="brand">${img('logo')}SocialAgent</div>`
+const brand = `<div class="brand">${img('logo')}SelaSend</div>`
 const logo = name => /^(youtube|instagram|linkedin|tiktok|x|facebook|threads|bluesky|reddit|pinterest)$/.test(name) ? img(name,name) : icon(name==='sandbox'?'flask':'link')
 const agent = name => /claude/i.test(name)?img('claude-color'):/codex/i.test(name)?img('codex-color'):icon('robot')
 const account = id => state.accounts.find(a=>a.id===id)
@@ -84,7 +84,7 @@ function auth(){
     <small>We store your profile, registration date and successful sign-in times and methods for account management and usage analytics.</small>
     ${err}${submit(signup?'Create account':'Sign in')}
     ${['127.0.0.1','localhost','[::1]'].includes(location.hostname)?action('demo',`${icon('flask')}Try sandbox`):''}
-    <p class="center">${signup?'Already registered?':'New to SocialAgent?'} ${signup?signIn:action('signup',gated?'Use invitation':'Create account','text')}</p>
+    <p class="center">${signup?'Already registered?':'New to SelaSend?'} ${signup?signIn:action('signup',gated?'Use invitation':'Create account','text')}</p>
     ${gated&&!signup?(enrollment.open?action('waitlist','Join the waitlist','review'):'<small>The waitlist is closed. Existing invitations are still valid.</small>'):''}`)
 }
 function trialBanner(){
@@ -97,7 +97,7 @@ function trialBanner(){
 function feedbackForm(){
   show('Share feedback',`<form data-form="feedback">
     <p>Only the founder can review your answers. Leave out personal details and passwords. A new submission replaces your previous response.</p>
-    ${input('rating','How would you rate SocialAgent? (1–10)','type="number" min="1" max="10" required')}
+    ${input('rating','How would you rate SelaSend? (1–10)','type="number" min="1" max="10" required')}
     <label>What went wrong?<textarea name="issue" maxlength="600" rows="2"></textarea></label>
     <label>What feature would you like next?<textarea name="feature" maxlength="600" rows="2"></textarea></label>
     ${input('expected','What monthly price do you expect? (USD)','type="number" min="0" max="999999" step="0.01"')}
@@ -182,7 +182,7 @@ function render(){
   syncChat(state)
   page=Object.hasOwn(routes,location.hash.slice(1))?location.hash.slice(1):'overview'
   if(page==='founder'&&!state?.user.founder)page='overview'
-  document.title=`${state?routes[page][1]:'Sign in'} · SocialAgent`
+  document.title=`${state?routes[page][1]:'Sign in'} · SelaSend`
   if(!state){app.innerHTML=auth();return}
   if(location.hash==='#connect-codex'){approval().catch(e=>notify(e.message));return}
   const body={founder:()=>'<div id="founder">Loading dashboard…</div>',overview,approvals,calendar,inbox:()=>report('comments'),analytics:()=>report('analytics'),channels,agents,mcp,activity,guide,settings}
@@ -422,7 +422,7 @@ async function approval(){
   const root = document.createElement('main')
   root.className='codex-approval'
   app.replaceChildren(root)
-  document.title='Connect Codex · SocialAgent'
+  document.title='Connect Codex · SelaSend'
   const draw = html => {
     root.innerHTML=panel('Connect Codex',`<div class="stack">${html}</div>`)
   }
@@ -437,7 +437,7 @@ async function approval(){
   } catch {
     draw(`<p>Install the connector once on your Linux computer. It starts automatically when you sign in.</p>
       ${action('install-codex','Download for Linux','primary')}
-      <p>Open SocialAgent-Linux.sh and choose Run in Terminal. Return here when it finishes.</p>
+      <p>Open SelaSend-Linux.sh and choose Run in Terminal. Return here when it finishes.</p>
       <small>Requires systemd, Node.js 24+ and Codex CLI.${location.hostname==='socialagent-irsyad1.vercel.app'?' This private pilot also requires Vercel CLI with project access.':''} Allow local network access if prompted.</small>
       ${action('retry-codex','Check again','text')}${err}`)
     const retryOnFocus=()=>{
@@ -496,25 +496,25 @@ window.addEventListener('message',event=>{
 
 function manualSetup(){
   return panel('Connect an MCP client',`<div class="stack">
-    <p>Generate a separate key for each agent in ${link('agents','AI agents')}. Set SOCIALAGENT_TOKEN in your client environment. Keep it out of chats and version control.</p>
+    <p>Generate a separate key for each agent in ${link('agents','AI agents')}. Set SELASEND_TOKEN in your client environment. Keep it out of chats and version control.</p>
     <h3>Endpoint</h3>${snippet(state.mcpUrl)}
-    <h3>Bash session</h3>${snippet("read -rs -p 'Agent key: ' SOCIALAGENT_TOKEN\nexport SOCIALAGENT_TOKEN")}
+    <h3>Bash session</h3>${snippet("read -rs -p 'Agent key: ' SELASEND_TOKEN\nexport SELASEND_TOKEN")}
     <h3>Chat with Codex CLI</h3>
-    <p>Use Node 24 and sign in with Codex CLI. Save the <a href="/codex-connector.js" download="socialagent.mjs">local connector</a> as socialagent.mjs in your working folder. Run the Bash session above first.</p>
+    <p>Use Node 24 and sign in with Codex CLI. Save the <a href="/codex-connector.js" download="selasend.mjs">local connector</a> as selasend.mjs in your working folder. Run the Bash session above first.</p>
     ${location.hostname==='socialagent-irsyad1.vercel.app'?'<p>For this private pilot, sign in with Vercel CLI using a project member account.</p>':''}
-    ${snippet(`export SOCIALAGENT_ORIGIN="${location.origin}"
-codex -c 'mcp_servers.socialagent_chat.command="node"' \
-  -c 'mcp_servers.socialagent_chat.args=["socialagent.mjs"]' \
-  -c 'mcp_servers.socialagent_chat.env_vars=["SOCIALAGENT_TOKEN","SOCIALAGENT_ORIGIN"]' \
-  -c 'mcp_servers.socialagent_chat.startup_timeout_sec=40'`)}
+    ${snippet(`export SELASEND_ORIGIN="${location.origin}"
+codex -c 'mcp_servers.selasend_chat.command="node"' \
+  -c 'mcp_servers.selasend_chat.args=["selasend.mjs"]' \
+  -c 'mcp_servers.selasend_chat.env_vars=["SELASEND_TOKEN","SELASEND_ORIGIN"]' \
+  -c 'mcp_servers.selasend_chat.startup_timeout_sec=40'`)}
     <p>Keep this terminal open. Open Chat and choose the matching key. Each connection has its own Codex thread. Review proposed posts in Approvals.</p>
-    <h3>Codex · ~/.codex/config.toml (MCP only)</h3>${snippet(`[mcp_servers.socialagent]\nurl = "${state.mcpUrl}"\nbearer_token_env_var = "SOCIALAGENT_TOKEN"`)}
-    <h3>Claude Code · .mcp.json</h3>${snippet(JSON.stringify({mcpServers:{socialagent:{type:'http',url:state.mcpUrl,headers:{Authorization:'Bearer ${SOCIALAGENT_TOKEN}'}}}},null,2))}
+    <h3>Codex · ~/.codex/config.toml (MCP only)</h3>${snippet(`[mcp_servers.selasend]\nurl = "${state.mcpUrl}"\nbearer_token_env_var = "SELASEND_TOKEN"`)}
+    <h3>Claude Code · .mcp.json</h3>${snippet(JSON.stringify({mcpServers:{selasend:{type:'http',url:state.mcpUrl,headers:{Authorization:'Bearer ${SELASEND_TOKEN}'}}}},null,2))}
     <p>Restart the client and ask it to list your connected accounts. Check every draft before approving it.</p>
     </div>`)
 }
 function guide(){
-  return panel('Publish with SocialAgent',`<div class="stack">
+  return panel('Publish with SelaSend',`<div class="stack">
     <h3>1. Choose a project</h3>
     <p>${action('projects','Switch projects','text')} to keep channels, agents and content separate.</p>
     <h3>2. Connect a channel</h3>
@@ -748,7 +748,7 @@ async function start(){
   if(query.has('error'))notify(query.get('error'))
   else if(query.has('connected'))notify(`${query.get('connected')} connected`)
 }
-start().finally(()=>window.dispatchEvent(new Event('socialagent:ready')))
+start().finally(()=>window.dispatchEvent(new Event('selasend:ready')))
 setInterval(()=>{
   if($('.trial-survey[open]')||$('#post-search')?.value||document.activeElement?.id==='post-search'||!state||busy||document.hidden||modal.open||!['overview','calendar','approvals','activity'].includes(page))return
   if(state.trial?.status==='active'&&Date.parse(state.trial.end)<=Date.now())return run(refresh)

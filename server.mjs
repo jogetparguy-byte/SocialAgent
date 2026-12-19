@@ -104,7 +104,7 @@ async function signIn(req,res,user,projectId,event,method,identity){
   const token=uid()
   await remove('sessions',sessionId(req))
   await save('sessions',{id:digest(token),scope:user.id,projectId,googleEmail:identity?.email,googleSub:identity?.sub,expires:Date.now()+604800000})
-  if(cloud&&!user.demo)await sql()`insert into socialagent.signins(user_id,event,method) values(${user.id},${event},${method})`
+  if(cloud&&!user.demo)await sql()`insert into selasend.signins(user_id,event,method) values(${user.id},${event},${method})`
   cookie(res,token)
 }
 async function state(user,p,s,trial){
@@ -368,7 +368,7 @@ async function clean(){
   for(const kind of ['sessions','oauth','links'])for(const item of await all(kind))if(item.expires<Date.now())await remove(kind,item.id)
 }
 if(!process.env.VERCEL)http.createServer(handler).listen(Number(process.env.PORT||origin.port||4187),'127.0.0.1',async ()=>{
-  console.log('SocialAgent '+base)
+  console.log('SelaSend '+base)
   if(cloud)return
   await recover()
   await clean()

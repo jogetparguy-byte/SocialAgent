@@ -58,17 +58,17 @@ dir="$HOME/.local/share/socialagent"
 units="$HOME/.config/systemd/user"
 mkdir -p "$dir" "$units"
 chmod 700 "$dir"
-cat > "$dir/connector.mjs.new" <<'SOCIALAGENT_NODE'
+cat > "$dir/connector.mjs.new" <<'SELASEND_NODE'
 ${source}
-SOCIALAGENT_NODE
+SELASEND_NODE
 mv "$dir/connector.mjs.new" "$dir/connector.mjs"
 cat > "$units/socialagent.service" <<UNIT
 [Unit]
-Description=SocialAgent Codex connector
+Description=SelaSend Codex connector
 [Service]
 WorkingDirectory=%h/.local/share/socialagent
 Environment="PATH=$tools:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
-Environment=SOCIALAGENT_ORIGIN=${location.origin}
+Environment=SELASEND_ORIGIN=${location.origin}
 ExecStart="$(command -v node)" "%h/.local/share/socialagent/connector.mjs" --desktop
 Restart=on-failure
 UMask=0077
@@ -78,11 +78,11 @@ UNIT
 systemctl --user daemon-reload
 systemctl --user enable socialagent.service
 systemctl --user restart socialagent.service
-echo 'Return to SocialAgent to approve access.'
+echo 'Return to SelaSend to approve access.'
 `
   const link = document.createElement('a')
   link.href = URL.createObjectURL(new Blob([script], {type:'application/octet-stream'}))
-  link.download = 'SocialAgent-Linux.sh'
+  link.download = 'SelaSend-Linux.sh'
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 30000)
 }

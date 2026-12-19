@@ -98,7 +98,7 @@ const issuer = 'https://bsky.social'
 const bskyScopes = ['atproto','repo:app.bsky.feed.post?action=create']
 export const blueskyClient = {
   client_id:origin+'/bluesky-client.json',
-  client_name:'SocialAgent',client_uri:origin,
+  client_name:'SelaSend',client_uri:origin,
   redirect_uris:[origin+'/oauth/callback/bluesky'],
   scope:bskyScopes.join(' '),grant_types:['authorization_code','refresh_token'],
   application_type:'web',response_types:['code'],token_endpoint_auth_method:'none',

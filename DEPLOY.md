@@ -1,6 +1,6 @@
-# SocialAgent on Vercel
+# SelaSend on Vercel
 
-Use the SocialAgent folder containing vercel.json as the root. The local SQLite beta continues to use npm start. The Vercel runtime requires PostgreSQL and private object storage. It never imports existing SQLite users, credentials, tokens, media or scheduled posts.
+Use the repository root containing vercel.json. The local SQLite beta continues to use npm start. The Vercel runtime requires PostgreSQL and private object storage. It never imports existing SQLite users, credentials, tokens, media or scheduled posts.
 
 ## Production configuration
 
@@ -20,7 +20,7 @@ Before inviting users, verify Google consent and password login with test accoun
 
 ## Owner analytics
 
-Use [Supabase SQL Editor](https://supabase.com/dashboard/project/wwmbxhmwbawpfgdbxlim/sql/new) with owner access. SocialAgent uses its own sessions. Supabase Auth Users does not list these accounts. Signups include the first successful session. Active users here means distinct accounts signing in that day, excluding existing sessions just loading pages. Daily boundaries use Malaysia time.
+Use [Supabase SQL Editor](https://supabase.com/dashboard/project/wwmbxhmwbawpfgdbxlim/sql/new) with owner access. SelaSend uses its own sessions. Supabase Auth Users does not list these accounts. Signups include the first successful session. Active users here means distinct accounts signing in that day, excluding existing sessions just loading pages. Daily boundaries use Malaysia time.
 
 ```sql
 select * from socialagent.daily order by day desc limit 30;
@@ -42,7 +42,7 @@ Check Settings for a recent completed check and approve one sandbox post. Verify
 
 Set SOCIALAGENT_ADMIN_EMAIL to one verified Google address on the server and redeploy. Use a fresh Google sign-in at /#founder. Password sessions, linked accounts using passwords, demos and missing configuration have no access. Rotate the address by changing the variable and redeploying. Keep historical deployments protected, as they retain their previous environment. Remove historical deployments with active admin access when transferring ownership.
 
-For a production rotation, replace the Production value of `SOCIALAGENT_ADMIN_EMAIL` in Vercel and deploy `main`. Verify `/api/founder` returns HTTP 200 after signing in with the new Google account and HTTP 403 for a valid session belonging to the previous account. Vercel deployment authentication and the Google sign-in inside SocialAgent use separate sessions.
+For a production rotation, replace the Production value of `SOCIALAGENT_ADMIN_EMAIL` in Vercel and deploy `main`. Verify `/api/founder` returns HTTP 200 after signing in with the new Google account and HTTP 403 for a valid session belonging to the previous account. Vercel deployment authentication and the Google sign-in inside SelaSend use separate sessions.
 
 Settings → Share feedback saves one response per participant. Prices are monthly USD. The dashboard counts registrations excluding the owner and demos. Signed in means an unexpired session. Published includes sandbox deliveries. Registration progress is a target and does not restrict signup.
 
@@ -57,3 +57,9 @@ Set SOCIALAGENT_EARLY_ACCESS=1 alongside SOCIALAGENT_ADMIN_EMAIL. Keep Vercel Au
 5. Extend an active or expired trial by 1–365 days. Cancellation is final. After expiry or cancellation, participants retain read access and controls for disconnecting channels, revoking keys, cancelling posts and deleting eligible media. Agent access and scheduled dispatch stop. Review overdue schedules before extending expired trials, as pending scheduled posts may resume. Three real channels per trial. No automatic invitation or reminder emails.
 
 For local verification use node --test. The PostgreSQL check script requires a disposable database. No new tables are required.
+
+## SelaSend production
+
+The public waitlist lives at https://selasend.vercel.app. Run `node scripts/prepare-landing.mjs`, enter the printed temporary directory, then run `vercel link --project socialagent-landing --yes` and `vercel deploy --prod`. Only deploy the isolated bundle to the public project.
+
+Keep https://socialagent-irsyad1.vercel.app as the protected application origin until OAuth callbacks, scheduled jobs, client configuration and waitlist forwarding migrate together. Existing database schema, storage bucket, service unit and server environment names remain compatible.

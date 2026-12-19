@@ -18,8 +18,8 @@ const surveys={
     note('issue','What went wrong or felt confusing?'),
     note('feature','What would you like us to add?')
   ]},
-  15:{title:'How useful is SocialAgent?',questions:[
-    choice('pmf','How would you feel if you could no longer use SocialAgent?',['Very disappointed','Somewhat disappointed','Not disappointed','I already stopped using it']),
+  15:{title:'How useful is SelaSend?',questions:[
+    choice('pmf','How would you feel if you could no longer use SelaSend?',['Very disappointed','Somewhat disappointed','Not disappointed','I already stopped using it']),
     choice('saved','How much time do you save each week?',['None','Under 1 hour','1–3 hours','4–7 hours','8+ hours','Unsure']),
     note('value','What has been most useful?'),
     note('barrier','What stops you from using it more often?')
@@ -75,7 +75,7 @@ export async function submitSurvey(user,trial,body){
   pending.add(user.id)
   try{
     return await transaction(async()=>{
-      if(cloud)await sql()`select id from socialagent.entries where kind='users' and id=${user.id} for update`
+      if(cloud)await sql()`select id from selasend.entries where kind='users' and id=${user.id} for update`
       const state=await surveyState(user,trial)
       check(state?.due&&state.due===body?.day,'This check-in is not due. Refresh to see your current check-in.',409)
       const answers=validate(state.questions,body.answers)

@@ -1,20 +1,20 @@
 # Connect a coding agent
 
-Create an agent key in SocialAgent, selecting a project and allowed accounts. Use a separate key per client. Choose read for discovery, draft for preparing posts, comments for reading comments, and analytics for metrics. Revoke unused keys. Social OAuth credentials stay on the server. The MCP endpoint accepts scoped bearer keys. It does not implement interactive OAuth.
+Create an agent key in SelaSend, selecting a project and allowed accounts. Use a separate key per client. Choose read for discovery, draft for preparing posts, comments for reading comments, and analytics for metrics. Revoke unused keys. Social OAuth credentials stay on the server. The MCP endpoint accepts scoped bearer keys. It does not implement interactive OAuth.
 
-Start the SocialAgent server. In Bash, load the key without printing it or entering it into shell history. Start the agent from this terminal and keep the terminal private. A process running as your user can access the environment. Restrict shell access and use a trusted project.
+Start the SelaSend server. In Bash, load the key without printing it or entering it into shell history. Start the agent from this terminal and keep the terminal private. A process running as your user can access the environment. Restrict shell access and use a trusted project.
 
 ```bash
-read -rs -p 'Agent key: ' SOCIALAGENT_TOKEN
-export SOCIALAGENT_TOKEN
+read -rs -p 'Agent key: ' SELASEND_TOKEN
+export SELASEND_TOKEN
 ```
 
 For [Codex](https://developers.openai.com/codex/mcp/), add this entry in ~/.codex/config.toml.
 
 ```toml
-[mcp_servers.socialagent]
+[mcp_servers.selasend]
 url = "http://127.0.0.1:4187/mcp"
-bearer_token_env_var = "SOCIALAGENT_TOKEN"
+bearer_token_env_var = "SELASEND_TOKEN"
 ```
 
 For [Claude Code](https://code.claude.com/docs/en/mcp), merge this server into your trusted project's .mcp.json. Keep the variable reference literal. Never paste the actual key in a file or chat.
@@ -22,16 +22,16 @@ For [Claude Code](https://code.claude.com/docs/en/mcp), merge this server into y
 ```json
 {
   "mcpServers": {
-    "socialagent": {
+    "selasend": {
       "type": "http",
       "url": "http://127.0.0.1:4187/mcp",
-      "headers": { "Authorization": "Bearer ${SOCIALAGENT_TOKEN}" }
+      "headers": { "Authorization": "Bearer ${SELASEND_TOKEN}" }
     }
   }
 }
 ```
 
-For a hosted instance, substitute its HTTPS endpoint. Restart the client, review and accept the server configuration, then ask it to list accounts. If authentication fails, check the environment variable and key permissions. When finished, exit the client and run `unset SOCIALAGENT_TOKEN`.
+For a hosted instance, substitute its HTTPS endpoint. Restart the client, review and accept the server configuration, then ask it to list accounts. If authentication fails, check the environment variable and key permissions. When finished, exit the client and run `unset SELASEND_TOKEN`.
 
 ## Workflows
 

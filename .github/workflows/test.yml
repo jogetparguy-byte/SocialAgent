@@ -1,4 +1,4 @@
-name: SocialAgent tests
+name: SelaSend tests
 on: [push, pull_request]
 permissions:
   contents: read

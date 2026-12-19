@@ -1,4 +1,4 @@
-# SocialAgent
+# SelaSend
 
 For Vercel and Supabase, follow [DEPLOY.md](DEPLOY.md). The instructions below describe local development.
 
