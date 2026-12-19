@@ -1,3 +1,4 @@
+import {syncChat,openChat} from './chat.js'
 import {mountAccess} from './access.js'
 import {mountSurvey,mountReport} from './surveys.js'
 
@@ -177,6 +178,7 @@ function scheduler(){
   return (Date.now()-Date.parse(state.lastTick)>180000?'Scheduler delayed. ':'')+'Last completed check · '+date(state.lastTick)
 }
 function render(){
+  syncChat(state)
   page=Object.hasOwn(routes,location.hash.slice(1))?location.hash.slice(1):'overview'
   if(page==='founder'&&!state?.user.founder)page='overview'
   document.title=`${state?routes[page][1]:'Sign in'} · SocialAgent`
@@ -185,6 +187,7 @@ function render(){
   app.innerHTML=`<aside>${navigation()}</aside>
   <main><header>${action('menu',icon('list'),'mobile tool','','Open menu')}${action('collapse',icon('sidebar-simple'),'desktop tool','','Toggle sidebar')}
   ${routes[page][1]}<span class="preview">${state.demo?'Sandbox':esc(state.user.plan)}</span>
+  ${action('chat',img('codex-color')+'<span>Chat</span>','tool chat-launch','','Open agent chat')}
   ${action('refresh',icon('arrow-clockwise'),'tool','','Refresh')}${action('compose',icon('plus')+'New post','primary')}</header>
   <div class="inner">${trialBanner()}${page==='founder'?'':deliveryWarning()}${body[page]()}</div></main>`
   if(page==='founder')loadFounder()
@@ -409,7 +412,16 @@ function mcp(){
     <p>Generate a separate key for each agent in ${link('agents','AI agents')}. Set SOCIALAGENT_TOKEN in your client environment. Keep it out of chats and version control.</p>
     <h3>Endpoint</h3>${snippet(state.mcpUrl)}
     <h3>Bash session</h3>${snippet("read -rs -p 'Agent key: ' SOCIALAGENT_TOKEN\nexport SOCIALAGENT_TOKEN")}
-    <h3>Codex · ~/.codex/config.toml</h3>${snippet(`[mcp_servers.socialagent]\nurl = "${state.mcpUrl}"\nbearer_token_env_var = "SOCIALAGENT_TOKEN"`)}
+    <h3>Chat with Codex CLI</h3>
+    <p>Use Node 24 and sign in with Codex CLI. Save the <a href="/codex-connector.js" download="socialagent.mjs">local connector</a> as socialagent.mjs in your working folder. Run the Bash session above first.</p>
+    ${location.hostname==='socialagent-irsyad1.vercel.app'?'<p>For this private pilot, sign in with Vercel CLI using a project member account.</p>':''}
+    ${snippet(`export SOCIALAGENT_ORIGIN="${location.origin}"
+codex -c 'mcp_servers.socialagent_chat.command="node"' \
+  -c 'mcp_servers.socialagent_chat.args=["socialagent.mjs"]' \
+  -c 'mcp_servers.socialagent_chat.env_vars=["SOCIALAGENT_TOKEN","SOCIALAGENT_ORIGIN"]' \
+  -c 'mcp_servers.socialagent_chat.startup_timeout_sec=40'`)}
+    <p>Keep this terminal open. Open Chat and choose the matching key. Each connection has its own Codex thread. Review proposed posts in Approvals.</p>
+    <h3>Codex · ~/.codex/config.toml (MCP only)</h3>${snippet(`[mcp_servers.socialagent]\nurl = "${state.mcpUrl}"\nbearer_token_env_var = "SOCIALAGENT_TOKEN"`)}
     <h3>Claude Code · .mcp.json</h3>${snippet(JSON.stringify({mcpServers:{socialagent:{type:'http',url:state.mcpUrl,headers:{Authorization:'Bearer ${SOCIALAGENT_TOKEN}'}}}},null,2))}
     <p>Restart the client and ask it to list your connected accounts. Check every draft before approving it.</p>
     </div>`)
@@ -498,6 +510,7 @@ async function update(operation,body){
 async function click(el){
   const {action:type,id}=el.dataset
   switch(type){
+    case 'chat':return openChat()
     case 'close':return modal.close()
     case 'menu':return show('Menu',`<div class="menu">${navigation()}</div>`)
     case 'collapse':return document.body.classList.toggle('collapsed')

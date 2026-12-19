@@ -228,7 +228,7 @@ async function action(req,res,route,s,user,p,b){
 const mimeTypes={'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.woff2':'font/woff2','.svg':'image/svg+xml','.png':'image/png','.txt':'text/plain'}
 async function route(req,res){
   const storageOrigin=cloud&&process.env.SUPABASE_URL?new URL(process.env.SUPABASE_URL).origin:''
-  res.setHeader('Content-Security-Policy',`connect-src 'self' ${storageOrigin}; default-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; img-src 'self' data: blob: ${storageOrigin}; media-src 'self' blob: ${storageOrigin}; style-src 'self' 'unsafe-inline'; form-action 'self'`)
+  res.setHeader('Content-Security-Policy',`connect-src 'self' http://127.0.0.1:41991 http://127.0.0.1:41992 http://127.0.0.1:41993 http://127.0.0.1:41994 ${storageOrigin}; default-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; img-src 'self' data: blob: ${storageOrigin}; media-src 'self' blob: ${storageOrigin}; style-src 'self' 'unsafe-inline'; form-action 'self'`)
   res.setHeader('Cache-Control','no-store')
   res.setHeader('X-Content-Type-Options','nosniff')
   res.setHeader('Referrer-Policy','no-referrer')
