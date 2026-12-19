@@ -104,7 +104,7 @@ async function signIn(req,res,user,projectId,event,method,identity){
   const token=uid()
   await remove('sessions',sessionId(req))
   await save('sessions',{id:digest(token),scope:user.id,projectId,googleEmail:identity?.email,googleSub:identity?.sub,expires:Date.now()+604800000})
-  if(cloud&&!user.demo)await sql()`insert into selasend.signins(user_id,event,method) values(${user.id},${event},${method})`
+  if(cloud&&!user.demo)await sql()`insert into socialagent.signins(user_id,event,method) values(${user.id},${event},${method})`
   cookie(res,token)
 }
 async function state(user,p,s,trial){

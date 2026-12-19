@@ -75,7 +75,7 @@ export async function submitSurvey(user,trial,body){
   pending.add(user.id)
   try{
     return await transaction(async()=>{
-      if(cloud)await sql()`select id from selasend.entries where kind='users' and id=${user.id} for update`
+      if(cloud)await sql()`select id from socialagent.entries where kind='users' and id=${user.id} for update`
       const state=await surveyState(user,trial)
       check(state?.due&&state.due===body?.day,'This check-in is not due. Refresh to see your current check-in.',409)
       const answers=validate(state.questions,body.answers)
