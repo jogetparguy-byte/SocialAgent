@@ -14,7 +14,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {pipeline} from 'node:stream/promises'
 import {all,base,local,dir,save,need,get,remove,password,log,uid,digest,str,check,now,userByEmail,seal} from './store.mjs'
-import {channels,provider,allowAccount,connectSandbox,member,viewAccount,mediaList,decision,agentFor,call,recover,tick,upkeep} from './social.mjs'
+import {channels,provider,allowAccount,connectSandbox,member,checkTikTok,viewAccount,mediaList,decision,agentFor,call,recover,tick,upkeep} from './social.mjs'
 import {billing,billingEnabled,webhook} from './billing.mjs'
 import {handleMcp} from './mcp.mjs'
 const origin=new URL(base)
@@ -180,6 +180,7 @@ async function sendFile(req,res,file,mime){
 async function action(req,res,route,s,user,p,b){
   const scope=p.id
   switch(route){
+    case 'tiktok-status':return checkTikTok(scope,b)
     case 'feedback':return feedback(user,b)
     case 'logout':await remove('sessions',s.id);cookie(res,'',0);return {}
     case 'project':
@@ -278,8 +279,10 @@ async function route(req,res){
   }
   if(req.method==='GET'&&pathname.startsWith('/oauth/callback/')){
     const id=pathname.split('/').pop()
-    try{await callback(req,url,id);return redirect(res,'/?connected='+encodeURIComponent(id))}
-    catch{return redirect(res,'/?error=Channel%20connection%20failed.%20Check%20OAuth%20configuration%20and%20permissions.')}
+    try{await callback(req,url,id);return redirect(res,'/?connected='+encodeURIComponent(id)+(id==='tiktok'?'#channels':''))}
+    catch{
+      if(id==='tiktok')return redirect(res,'/?error=TikTok+connection+incomplete.+Select+Connect+and+allow+profile+and+video+upload+access.#channels')
+      return redirect(res,'/?error=Channel%20connection%20failed.%20Check%20OAuth%20configuration%20and%20permissions.')}
   }
   if(['GET','HEAD'].includes(req.method)&&pathname.startsWith('/shared/')){
     const link=await need('links',pathname.slice(8).split('.')[0])

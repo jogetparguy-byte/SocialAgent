@@ -59,7 +59,7 @@ test('credential safety and permissions',async t=>{
 test('TikTok rotates refresh token and uploads only to inbox',async t=>{
   mock(t,['/oauth/token/',tokens],['user/info/',{data:{user:{open_id:'mine',display_name:'Demo'}}}],
     ['/oauth/token/',{...tokens,refresh_token:'next'}],
-    ['inbox/video/init/',{error:{code:'ok'},data:{publish_id:'a.123',upload_url:'https://open-upload.tiktokapis.com/video/'}}],
+    ['inbox/video/init/',{error:{code:'ok'},data:{publish_id:'v_inbox_file~v2.123456789',upload_url:'https://open-upload.tiktokapis.com/video/'}}],
     ['open-upload.',({headers,method,body})=>{
       assert.equal(method,'PUT')
       assert.equal(headers.Authorization,undefined)
@@ -69,7 +69,9 @@ test('TikTok rotates refresh token and uploads only to inbox',async t=>{
   const {token} = await providers.tiktok.exchange(opts)
   const next = await providers.tiktok.refresh(token)
   assert.equal(next.refreshToken,'next')
-  assert.equal((await providers.tiktok.publish(next,args)).status,'inbox')
+  const result=await providers.tiktok.publish(next,args)
+  assert.equal(result.id,'v_inbox_file~v2.123456789')
+  assert.equal(result.status,'transferring')
 })
 for(const key of ['instagram','threads']) {
   test(key+' grant, refresh, stage media, check status and publish once',async t=>{

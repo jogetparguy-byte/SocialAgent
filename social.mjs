@@ -5,7 +5,7 @@ async function available(scope){
   const trial=project.scope&&await trialFor(project.scope)
   return !trial||trial.status==='active'
 }
-import {cloud,sql} from './store.mjs'
+import {cloud,sql,transaction} from './store.mjs'
 import {signedMedia} from './storage.mjs'
 import {more} from './more.mjs'
 import {providers} from './providers.mjs'
@@ -208,6 +208,39 @@ export async function decision(scope,action,input){
   await log(scope,'You '+({approve:'approved',cancel:'cancelled',reject:'rejected'})[action]+' a '+(d.commentId?'reply':'post'))
   return {status:d.status}
 }
+function deliveryStatus(d){
+  const failed=d.results.filter(result=>result.status==='failed').length
+  if(failed)return failed===d.accountIds.length?'failed':'partial'
+  if(d.results.some(result=>result.status==='transferring'))return 'transferring'
+  return d.results.some(result=>result.status==='inbox')?'inbox':'published'
+}
+
+export async function checkTikTok(scope,{draftId,accountId}){
+  const draft=await need('drafts',draftId,scope)
+  const result=draft.results.find(row=>row.accountId===accountId)
+  const pending=row=>['inbox','transferring'].includes(row?.status)
+  check(draft.status!=='processing'&&pending(result),'Refresh post history first',409)
+  const account=await need('accounts',accountId,scope)
+  check(account.provider==='tiktok')
+  let status
+  try{
+    status=await providers.tiktok.status(await tokenFor(account),result.id)
+  }catch{
+    check(false,'Could not check TikTok. Try again later or reconnect the account.',424)
+  }
+  return transaction(async()=>{
+    if(cloud)await sql()`select id from socialagent.entries where kind='drafts' and id=${draftId} and scope=${scope} for update`
+    const current=await need('drafts',draftId,scope)
+    const row=current.results.find(item=>item.accountId===accountId&&item.id===result.id)
+    if(!pending(row)||row.status==='inbox'&&status==='transferring')return {}
+    row.status=status
+    if(status==='failed')row.error='TikTok reported a failed upload. Check the destination before retrying.'
+    if(!current.interrupted)current.status=deliveryStatus(current)
+    await save('drafts',current)
+    return {}
+  })
+}
+
 async function dispatch(d,id){
   const a=await need('accounts',id,d.scope), api=provider(a.provider)
   const token=await tokenFor(a)
@@ -228,6 +261,13 @@ async function dispatch(d,id){
     }else if(['instagram','threads','pinterest'].includes(a.provider)){
       const link=await save('links',{scope:d.scope,mediaId:m.id,expires:Date.now()+3600000})
       payload.mediaUrl=base+'/shared/'+link.id+(m.mime==='video/mp4'?'.mp4':'.jpg')
+    }
+  }
+  if(a.provider==='tiktok'){
+    payload.onInitialized=async publishId=>{
+      const result={accountId:id,id:publishId,status:'transferring'}
+      await save('drafts',{...d,results:[...d.results,result]})
+      d.results.push(result)
     }
   }
   const result=d.commentId?await api.reply(token,d.commentId,d.text):await api.publish(token,payload)
@@ -257,13 +297,16 @@ export async function tick(){
         if(!claim.length)continue
       }else await save('drafts',d)
       for(const id of d.accountIds){
-        try{d.results.push(await dispatch(d,id))}
-        catch{d.results.push({accountId:id,status:'failed',error:'Check channel access and remote status before submitting again.'})}
+        const index=d.results.length
+        try{d.results[index]=await dispatch(d,id)}
+        catch{
+          // A TikTok transfer may have reached the provider before a timeout.
+          if(!d.results[index])d.results.push({accountId:id,status:'failed',error:'Check channel access and remote status before submitting again.'})
+        }
         await save('drafts',d)
       }
       d.finishedAt=now()
-      const errors=d.results.filter(r=>r.error).length
-      d.status=errors===0?(d.results.some(r=>r.status==='inbox')?'inbox':'published'):errors===d.accountIds.length?'failed':'partial'
+      d.status=deliveryStatus(d)
       await save('drafts',d)
       await log(d.scope,d.results.some(r=>r.status==='inbox')?'Check TikTok inbox to finish publishing':'Delivery '+d.status)
     }

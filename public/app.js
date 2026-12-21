@@ -209,7 +209,7 @@ function post(d){
   </div>${action('review',d.status==='pending'?'Review':'Details','review',d.id)}</article>`
 }
 function channelRow(a,compact){
-  return `<div class="channel">${logo(a.provider)}<div class="truncate">${esc(provider(a.provider)?.name||a.provider)}<small>${esc(a.name)}</small></div>
+  return `<div class="channel">${logo(a.provider)}<div class="truncate">${esc(provider(a.provider)?.name||a.provider)}<small>${esc(a.name)}${a.provider==='tiktok'?' · Inbox drafts':''}</small></div>
     ${compact?icon('check-circle'):action('disconnect','Disconnect','review',a.id)}</div>`
 }
 function activity(compact=false){
@@ -234,7 +234,7 @@ function overview(){
 
 
 function approvals(){
-  const tabs=['pending','scheduled','processing','published','inbox','failed','partial','rejected','cancelled','all']
+  const tabs=['pending','scheduled','processing','transferring','published','inbox','failed','partial','rejected','cancelled','all']
   return panel('Post history',`<div class="tabs">${tabs.map(t=>action('tab',`${t==='inbox'?'TikTok inbox':t} (${t==='all'?state.drafts.length:byStatus(t).length})`,tab===t?'selected':'',t)).join('')}</div>
     <label>Search posts<input type="search" id="post-search" placeholder="Title, text, author or channel"></label>
     <div id="post-list">${(tab==='all'?state.drafts:byStatus(tab)).map(post).join('')||empty('No items in this view.')}</div>`)
@@ -248,7 +248,7 @@ app.addEventListener('input',event=>{
 function calendar(){
   const first=new Date(month.getFullYear(),month.getMonth(),1)
   const days=new Date(month.getFullYear(),month.getMonth()+1,0).getDate()
-  const entries=state.drafts.filter(d=>d.scheduledAt&&['scheduled','pending','processing','published','inbox','partial','failed'].includes(d.status))
+  const entries=state.drafts.filter(d=>d.scheduledAt&&['scheduled','pending','processing','transferring','published','inbox','partial','failed'].includes(d.status))
   const today=local(Date.now()).slice(0,10)
   const grid=Array.from({length:days+first.getDay()},(_,i)=>{
     const n=i-first.getDay()+1
@@ -265,7 +265,7 @@ function channels(){
     panel('Add a channel',state.providers.map(p=>{
       const enabled=p.configured&&(!state.demo||p.id==='sandbox')
       return `<div class="channel">${logo(p.id)}<div>${esc(p.name)}
-        <small>${esc(p.capabilities.join(' · '))}</small></div>${enabled?action('connect','Connect','review',p.id):link('guide',state.demo?'Sandbox only':'Setup required')}</div>`
+        <small>${p.id==='tiktok'?'Send video drafts to your TikTok inbox':esc(p.capabilities.join(' · '))}</small></div>${enabled?action('connect','Connect','review',p.id):link('guide',state.demo?'Sandbox only':'Setup required')}</div>`
     }).join(''))
 }
 function compose(d={}){
@@ -282,7 +282,7 @@ function compose(d={}){
     <label>Upload a new JPEG or MP4 (64 MiB max)<input type="file" name="upload" accept="image/jpeg,video/mp4"></label>
     <label id="privacy">YouTube visibility<select name="privacy">${['private','unlisted','public'].map(v=>option(v,v,v===d.privacy)).join('')}</select></label>
     ${input('scheduledAt','Schedule · '+esc(zone)+' (optional)',`type="datetime-local" value="${d.scheduledAt?local(d.scheduledAt):''}"`)}
-    <p>Save to review, then approve to enable automatic posting. ${esc(scheduler())}</p>${confirmBtn(d.id?'Save changes':'Save for review')}</form>`)
+    <p>Save for review, then approve delivery. ${esc(scheduler())}</p>${confirmBtn(d.id?'Save changes':'Save for review')}</form>`)
   hint()
 }
 function hint(){
@@ -338,7 +338,10 @@ function review(d){
   const overdue=d.scheduledAt && Date.parse(d.scheduledAt)<=Date.now()
   const results=(d.results||[]).map(r=>{
     const url=/^https:\/\//.test(r.url)?`<a class="text" target="_blank" rel="noopener noreferrer" href="${esc(r.url)}">Open post</a>`:''
-    return `<p>${esc(acctName(r.accountId))} · ${esc(r.status)} ${esc(r.error)} ${url}<small>${esc(r.id)}</small></p>`
+    const canCheck=d.status!=='processing'&&account(r.accountId)?.provider==='tiktok'&&['inbox','transferring'].includes(r.status)
+    const status=r.status==='transferring'?'Waiting for TikTok confirmation':r.status==='inbox'?'Open your TikTok inbox to finish posting':esc(r.status)
+    const checkButton=canCheck?action('check-tiktok','Check TikTok status','review',r.accountId):''
+    return `<p>${esc(acctName(r.accountId))} · ${status} ${checkButton} ${esc(r.error)} ${url}<small>${esc(r.id)}</small></p>`
   }).join('')
   show(d.commentId?'Review reply':'Post details',`<div class="stack">
     <p>${esc(d.agent||'You')} · ${d.status==='inbox'?'Awaiting publication in TikTok inbox':esc(d.status)} · ${date(d.createdAt)}</p>
@@ -348,6 +351,7 @@ function review(d){
     ${d.finishedAt?`<small>Delivery attempt finished · ${date(d.finishedAt)}</small>`:''}
     ${d.commentId?`<blockquote>Reply to ${esc(d.commentText||d.commentId)}</blockquote>`:''}
     ${d.title?`<h3>${esc(d.title)}</h3>`:''}<div class="body-text">${esc(d.text)}</div>
+    ${d.accountIds.some(id=>account(id)?.provider==='tiktok')?action('copy-caption','Copy caption','review',d.id):''}
     ${d.boardId?`<p>Pinterest board · ${esc(d.boardId)}</p>`:''}
     ${d.subreddit?`<p>Reddit · r/${esc(d.subreddit)}</p>`:''}
     ${media?mediaTag(media):d.mediaId?'<p>Attachment unavailable.</p>':''}
@@ -357,7 +361,7 @@ function review(d){
       return `<div class="destination">${logo(p)} ${esc(label(id))} ${esc(note)}</div>`
     }).join('')}
     <strong>${d.scheduledAt?(pending?'Requested time · ':d.status==='scheduled'?'Scheduled for ':'Requested time · ')+date(d.scheduledAt):pending?'Send after approval':''}</strong>
-    ${pending&&d.scheduledAt?'<p class="warning">'+(overdue?'This time has passed. Approving queues delivery now. Choose Edit to set a new time.':'Waiting for approval. Approve once to post automatically at the requested time.')+'</p>':''}
+    ${pending&&d.scheduledAt?'<p class="warning">'+(overdue?'This time has passed. Approving queues delivery now. Choose Edit to set a new time.':'Waiting for approval. Approve delivery at the requested time.')+'</p>':''}
     ${state.paused&&(pending||d.status==='scheduled')?'<p>Publishing paused. Resume in Settings to allow delivery.</p>':''}
     ${results}${recovery(d)}${err}
     <div class="buttons">
@@ -366,6 +370,7 @@ function review(d){
       ${action('approve',d.scheduledAt&&!overdue?'Approve schedule':'Approve and send','primary',d.id)}`:''}
       ${d.status==='scheduled'?action('cancel','Cancel schedule','danger',d.id):''}
     </div></div>`)
+  modal.dataset.draftId=d.id
   modal.dataset.reviewVersion=d.version||''
 }
 function report(kind){
@@ -590,7 +595,7 @@ async function update(operation,body){
   if(operation==='approve'){
     const d=draft(body.draftId)
     notify(state.paused?'Approved. Publishing is paused.':d?.status==='scheduled'&&Date.parse(d.scheduledAt)>Date.now()
-      ?'Auto-post scheduled for '+date(d.scheduledAt)+'. '+scheduler()
+      ?'Delivery scheduled for '+date(d.scheduledAt)+'. '+scheduler()
       :'Approved. Check post history for delivery status.')
   }
 }
@@ -639,6 +644,16 @@ async function click(el){
     case 'new-key':return newKey()
     case 'tab':tab=id;return render()
     case 'month':month=new Date(month.getFullYear(),month.getMonth()+Number(id),1);return render()
+    case 'check-tiktok':{
+      const draftId=modal.dataset.draftId
+      await api('tiktok-status',{draftId,accountId:id})
+      await refresh()
+      return review(draft(draftId))
+    }
+    case 'copy-caption':
+      await navigator.clipboard.writeText(draft(id).text)
+      el.textContent='Copied'
+      return
     case 'copy':{
       const text=el.parentElement.querySelector('pre')?.textContent||modal.querySelector('textarea').value
       await navigator.clipboard.writeText(text)

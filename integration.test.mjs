@@ -9,7 +9,7 @@ const base='http://127.0.0.1:17948'
 const data=mkdtempSync(tmpdir()+'/sa-')
 let server
 async function start(){
- server=spawn(process.execPath,['--import','./fixtures/youtube.mjs','server.mjs'],{env:{PATH:process.env.PATH,GOOGLE_CLIENT_ID:'fixture',GOOGLE_CLIENT_SECRET:'fixture-secret',DATA_DIR:data,BASE_URL:base},stdio:['ignore','pipe','inherit']})
+ server=spawn(process.execPath,['--import','./fixtures/youtube.mjs','server.mjs'],{env:{PATH:process.env.PATH,TIKTOK_CLIENT_KEY:'test',TIKTOK_CLIENT_SECRET:'test-secret',GOOGLE_CLIENT_ID:'fixture',GOOGLE_CLIENT_SECRET:'fixture-secret',DATA_DIR:data,BASE_URL:base},stdio:['ignore','pipe','inherit']})
  await Promise.race([once(server.stdout,'data'),once(server,'exit').then(()=>{throw Error('Server failed')})])
 }
 async function stop(){if(server.exitCode==null&&server.kill())await once(server,'exit')}
@@ -128,6 +128,31 @@ test('end to end with isolated server, no external network',async t=>{
    await a('reject',{draftId:pending.id})
   })
   await a('disconnect',{accountId:yt.id})
+ })
+ await t.test('TikTok Connect, approved upload and status checks',async()=>{
+  const {url}=await a('connect',{provider:'tiktok'})
+  const params=new URL(url).searchParams
+  assert.equal(params.get('scope'),'user.info.basic,video.upload')
+  const callback=params.get('redirect_uri')+'?code=fixture&state='+params.get('state')
+  assert.equal(await a.follow(callback),'/?connected=tiktok#channels')
+  assert.match(await a.follow(callback),/error=/)
+  const state=await a('state')
+  const creator=state.accounts.find(c=>c.provider==='tiktok')
+  assert.equal(creator.name,'Test Creator')
+  const media=state.media.find(m=>m.mime==='video/mp4')
+  const {id:draftId}=await a('draft',{accountIds:[creator.id],text:'Caption',mediaId:media.id})
+  const read=async()=>(await a('state')).drafts.find(d=>d.id===draftId)
+  await a('approve',{draftId,version:(await read()).version})
+  await wait(1700)
+  assert.equal((await read()).status,'transferring')
+  const body={draftId,accountId:creator.id}
+  await b('tiktok-status',body,404)
+  await a('tiktok-status',body)
+  assert.equal((await read()).status,'inbox')
+  await a('tiktok-status',body)
+  assert.equal((await read()).status,'published')
+  assert.equal((await read()).results.length,1)
+  await a('disconnect',{accountId:creator.id})
  })
  await t.test('key revocation, log out and log in',async()=>{
   await a('revoke',{keyId:(await a('state')).keys[0].id})

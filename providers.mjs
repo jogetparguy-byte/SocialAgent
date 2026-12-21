@@ -139,6 +139,10 @@ async function ttToken(fields,old) {
   if (!token.refreshToken || (old && data.open_id && data.open_id !== old.id)) throw Error('Invalid TikTok grant. Reconnect this channel.')
   return token
 }
+function tikTokPublishId(id) {
+  if (typeof id !== 'string' || !/^[A-Za-z0-9_.~-]{1,64}$/.test(id)) throw Error('Invalid TikTok upload ID')
+  return id
+}
 const tiktok = {
   name:'TikTok', configured:Boolean(tt.client_key && tt.client_secret), capabilities:['post'],
   authUrl(options) {
@@ -152,6 +156,17 @@ const tiktok = {
   refresh(token) {
     return ttToken({refresh_token:token.refreshToken,grant_type:'refresh_token'},token)
   },
+  async status(token,id) {
+    const response = await api(ttApi+'post/publish/status/fetch/',json({publish_id:tikTokPublishId(id)}),token)
+    switch (response.data.status) {
+      case 'SEND_TO_USER_INBOX': return 'inbox'
+      case 'PUBLISH_COMPLETE': return 'published'
+      case 'FAILED': return 'failed'
+      case 'PROCESSING_DOWNLOAD':
+      case 'PROCESSING_UPLOAD': return 'transferring'
+      default: throw Error('Unexpected TikTok status')
+    }
+  },
   async publish(token,post) {
     const file = await video(post)
     const chunk = Math.min(file.size,16*1024*1024)
@@ -160,7 +175,9 @@ const tiktok = {
     const init = await api(ttApi+'post/publish/inbox/video/init/',json({source_info:{
       source:'FILE_UPLOAD', video_size:file.size, chunk_size:chunk, total_chunk_count:count
     }}),token)
+    const id = tikTokPublishId(init.data.publish_id)
     const endpoint = uploadHost(init.data.upload_url,'tiktokapis.com')
+    await post.onInitialized?.(id)
     for (let i=0;i<count;i++) {
       const start = i*chunk
       const end = i === count-1 ? file.size : start+chunk
@@ -168,7 +185,7 @@ const tiktok = {
         headers:{'Content-Range':'bytes '+start+'-'+(end-1)+'/'+file.size}})
       await result.body?.cancel()
     }
-    return {id:safeId(init.data.publish_id),url:null,status:'inbox'}
+    return {id,url:null,status:'transferring'}
   }
 }
 
