@@ -4,6 +4,7 @@ let checks=0
 globalThis.fetch=async(endpoint,init)=>{
  const url=new URL(endpoint)
  if(url.hostname==='open.tiktokapis.com'){
+   if(url.pathname==='/v2/oauth/token/'&&init.body.get('code')==='reject')return Response.json({error:'invalid_client',error_description:'private'},{status:401})
    if(url.pathname==='/v2/oauth/token/')return Response.json({access_token:'fixture',refresh_token:'refresh',expires_in:3600,scope:'user.info.basic,video.upload'})
    assert.equal(init.headers.Authorization,'Bearer fixture')
    const publish_id='v_inbox_file~v2.123456789'

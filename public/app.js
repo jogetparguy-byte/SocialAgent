@@ -261,7 +261,7 @@ function calendar(){
   `<div class="end">${action('month',icon('caret-left'),'tool','-1','Previous month')}${action('month',icon('caret-right'),'tool','1','Next month')}</div>`)
 }
 function channels(){
-  return panel('Connected channels',state.accounts.map(a=>channelRow(a,false)).join('')||empty('Choose a platform below.'))+
+  return panel('Connected channels',(channelError?'<p role="alert">'+esc(channelError)+'</p>':'')+state.accounts.map(a=>channelRow(a,false)).join('')||empty('Choose a platform below.'))+
     panel('Add a channel',state.providers.map(p=>{
       const enabled=p.configured&&(!state.demo||p.id==='sandbox')
       return `<div class="channel">${logo(p.id)}<div>${esc(p.name)}
@@ -753,6 +753,7 @@ document.addEventListener('change',e=>{
 })
 window.addEventListener('hashchange',()=>{modal.close();render();window.scrollTo(0,0)})
 modal.addEventListener('cancel',e=>{if(busy)e.preventDefault()})
+let channelError=''
 async function start(){
   const query=new URLSearchParams(location.search)
   if(location.search)history.replaceState(null,'',location.pathname+location.hash)
@@ -760,7 +761,11 @@ async function start(){
   if(invitation)loginMode='signup'
   try{enrollment=await api('enrollment');await refresh()}
   catch(e){app.innerHTML=empty(esc(e.message),action('refresh','Try again'));return}
-  if(query.has('error'))notify(query.get('error'))
+  if(query.has('error')&&location.hash==='#channels'){
+    channelError=query.get('error').slice(0,200)
+    render()
+  }
+  else if(query.has('error'))notify(query.get('error'))
   else if(query.has('connected'))notify(`${query.get('connected')} connected`)
 }
 start().finally(()=>window.dispatchEvent(new Event('selasend:ready')))

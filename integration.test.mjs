@@ -130,6 +130,10 @@ test('end to end with isolated server, no external network',async t=>{
   await a('disconnect',{accountId:yt.id})
  })
  await t.test('TikTok Connect, approved upload and status checks',async()=>{
+  const denied=new URL((await a('connect',{provider:'tiktok'})).url).searchParams
+  const rejected=await a.follow(denied.get('redirect_uri')+'?code=reject&state='+denied.get('state'))
+  assert.match(decodeURIComponent(rejected),/rejected the app credentials/)
+  assert.doesNotMatch(rejected,/private/)
   const {url}=await a('connect',{provider:'tiktok'})
   const params=new URL(url).searchParams
   assert.equal(params.get('scope'),'user.info.basic,video.upload')

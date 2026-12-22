@@ -63,3 +63,5 @@ article{display:block;padding:18px}
 form,#message{margin-top:24px}
 .badge{font-size:12px}
 }
+
+.legal-links{display:flex;justify-content:center;gap:12px;flex-wrap:wrap;text-align:center;padding:2rem 0;font-size:15px}.legal-links a{color:inherit;text-decoration:underline}

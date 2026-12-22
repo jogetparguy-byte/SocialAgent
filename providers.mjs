@@ -130,11 +130,22 @@ const youtube = {
   }
 }
 
-const tt = {client_key:process.env.TIKTOK_CLIENT_KEY, client_secret:process.env.TIKTOK_CLIENT_SECRET}
+const tt = {client_key:process.env.TIKTOK_CLIENT_KEY?.trim(), client_secret:process.env.TIKTOK_CLIENT_SECRET?.trim()}
 const ttApi = 'https://open.tiktokapis.com/v2/'
 const ttScopes = ['user.info.basic','video.upload']
 async function ttToken(fields,old) {
-  const data = await api(ttApi+'oauth/token/',form({...tt,...fields}))
+  const options=form({...tt,...fields})
+  options.headers={'Content-Type':'application/x-www-form-urlencoded'}
+  const response=await fetch(ttApi+'oauth/token/',{...options,signal:AbortSignal.timeout(30000),redirect:'error'})
+    .catch(()=>{throw Object.assign(Error('TikTok connection interrupted'),{ttReason:'network'})})
+  const data=await response.json().catch(()=>null)
+  if(!response.ok||!data||(data.error&&data.error.code!=='ok')){
+    const code=data?.error?.code||data?.error
+    const known=['invalid_client','invalid_grant','invalid_request','unauthorized_client','invalid_scope','access_denied','server_error']
+    const ttReason=known.includes(code)?code:'token'
+    console.warn('TikTok OAuth response',response.status,ttReason,data?'json':'non-json')
+    throw Object.assign(Error('TikTok authorization rejected'),{ttReason})
+  }
   const token = grant(data,old,ttScopes)
   if (!token.refreshToken || (old && data.open_id && data.open_id !== old.id)) throw Error('Invalid TikTok grant. Reconnect this channel.')
   return token
@@ -149,9 +160,19 @@ const tiktok = {
     return authUrl('https://www.tiktok.com/v2/auth/authorize/',options,{client_key:tt.client_key,scope:ttScopes.join(',')})
   },
   async exchange({code,redirectUri}) {
-    const token = await ttToken({code,redirect_uri:redirectUri,grant_type:'authorization_code'})
-    const {data:{user}} = await api(ttApi+'user/info/?fields=open_id,display_name',{},token)
-    return channel(user.open_id,user.display_name,token)
+    let stage='token'
+    try {
+      const token = await ttToken({code,redirect_uri:redirectUri,grant_type:'authorization_code'})
+      stage='profile'
+      const {data:{user}} = await api(ttApi+'user/info/?fields=open_id,display_name',{},token)
+      return channel(user.open_id,user.display_name,token)
+    } catch(error) {
+      if(error.message.startsWith('Missing permissions'))stage='permissions'
+      if(error.message.startsWith('Missing access token'))stage='expiry'
+      if(error.message.startsWith('Invalid TikTok grant'))stage='refresh'
+      error.ttStage=stage
+      throw error
+    }
   },
   refresh(token) {
     return ttToken({refresh_token:token.refreshToken,grant_type:'refresh_token'},token)

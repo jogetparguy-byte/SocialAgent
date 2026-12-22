@@ -21,6 +21,7 @@ await Promise.all(deploymentFiles.map(file => copyFile(
 )))
 
 const files = [
+  'privacy.html', 'terms.html', 'legal.css',
   'landing.css', 'landing.js', 'loading.css', 'loading.js', 'questions.js',
   'assets/codex-color.svg', 'assets/dm.woff2', 'assets/logo.svg',
   'assets/sky.svg', 'assets/youtube.svg'

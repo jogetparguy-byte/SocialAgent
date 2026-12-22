@@ -125,13 +125,18 @@ async function connect(user,s,id){
   await save('oauth',{id:digest(state),scope,provider:id,verifier,session:s.id,expires:Date.now()+600000})
   return {url:String(await api.authUrl({state,redirectUri,verifier}))}
 }
-async function callback(req,url,id){
+async function callback(req,url,id,progress){
+  progress.stage='session'
   const s=await session(req),state=await need('oauth',digest(url.searchParams.get('state')||''),s.projectId)
   const trial=await trialFor(s.scope)
   check(!trial||trial.status==='active','Trial ended',403)
   check(s.id===state.session&&state.provider===id&&state.expires>Date.now(),'Invalid OAuth state')
   await remove('oauth',state.id)
+  progress.stage='consent'
+  check(url.searchParams.get('code'),'Missing authorization code')
+  progress.stage='token'
   const result=await provider(id).exchange({iss:url.searchParams.get('iss'),code:str(url.searchParams.get('code'),4096),redirectUri:base+'/oauth/callback/'+id,verifier:state.verifier})
+  progress.stage='storage'
   const scope=s.projectId
   await need('sessions',s.id)
   const prior=(await all('accounts',scope)).find(a=>a.provider===id&&a.remoteId===String(result.id))
@@ -279,9 +284,32 @@ async function route(req,res){
   }
   if(req.method==='GET'&&pathname.startsWith('/oauth/callback/')){
     const id=pathname.split('/').pop()
-    try{await callback(req,url,id);return redirect(res,'/?connected='+encodeURIComponent(id)+(id==='tiktok'?'#channels':''))}
-    catch{
-      if(id==='tiktok')return redirect(res,'/?error=TikTok+connection+incomplete.+Select+Connect+and+allow+profile+and+video+upload+access.#channels')
+    const progress={}
+    try{await callback(req,url,id,progress);return redirect(res,'/?connected='+encodeURIComponent(id)+(id==='tiktok'?'#channels':''))}
+    catch(error){
+      if(id==='tiktok'){
+        const messages={
+          session:'Your connection session is no longer valid. Select Connect again in this workspace.',
+          consent:'TikTok did not return authorization. Select Connect and allow both permissions.',
+          permissions:'TikTok needs profile and draft upload access. Select Connect and allow both.',
+          invalid_client:'TikTok rejected the app credentials. Contact SelaSend support.',
+          unauthorized_client:'TikTok has not authorized this app. Contact SelaSend support.',
+          invalid_grant:'TikTok rejected the authorization code. Select Connect again.',
+          invalid_request:'TikTok rejected the sign-in request. Contact SelaSend support.',
+          network:'The server could not reach TikTok. Please try again later.',
+          expiry:'TikTok did not return a valid access token. Contact SelaSend support.',
+          refresh:'TikTok did not return a refresh token. Please reconnect.',
+          invalid_scope:'TikTok rejected the requested permissions. Contact SelaSend support.',
+          access_denied:'TikTok denied access. Check your account and app permissions.',
+          server_error:'TikTok reported a server error. Please try again later.',
+          token:'SelaSend could not complete the TikTok token exchange. Try connecting again.',
+          profile:'SelaSend could not read your TikTok profile. Check profile access and reconnect.',
+          storage:'SelaSend could not finish saving the channel. Check Connected channels before retrying.'
+        }
+        const reason=error.ttReason||error.ttStage||progress.stage
+        console.warn('TikTok connection failed',Object.hasOwn(messages,reason)?reason:'unknown')
+        return redirect(res,'/?error='+encodeURIComponent(messages[reason]||messages.token)+'#channels')
+      }
       return redirect(res,'/?error=Channel%20connection%20failed.%20Check%20OAuth%20configuration%20and%20permissions.')}
   }
   if(['GET','HEAD'].includes(req.method)&&pathname.startsWith('/shared/')){
