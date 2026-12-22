@@ -14,7 +14,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {pipeline} from 'node:stream/promises'
 import {all,base,local,dir,save,need,get,remove,password,log,uid,digest,str,check,now,userByEmail,seal} from './store.mjs'
-import {channels,provider,allowAccount,connectSandbox,member,checkTikTok,viewAccount,mediaList,decision,agentFor,call,recover,tick,upkeep} from './social.mjs'
+import {channels,provider,allowAccount,connectSandbox,member,tiktokCreator,checkTikTok,viewAccount,mediaList,decision,agentFor,call,recover,tick,upkeep} from './social.mjs'
 import {billing,billingEnabled,webhook} from './billing.mjs'
 import {handleMcp} from './mcp.mjs'
 const origin=new URL(base)
@@ -115,15 +115,18 @@ async function state(user,p,s,trial){
     accounts:(await all('accounts',scope)).map(viewAccount),drafts:await all('drafts',scope),media:await mediaList(scope),keys:await all('keys',scope),
     activity:await all('activity',scope,100),mcpUrl:base+'/mcp',billingEnabled:billingEnabled&&!user.demo&&!trial}
 }
-async function connect(user,s,id){
+async function connect(user,s,id,upgrade){
   const scope=s.projectId
   const api=provider(id)
   if(id==='sandbox'){await connectSandbox(scope);return {}}
   check(!user.demo&&api.configured,'Configure OAuth credentials for this channel')
-  await allowAccount(user)
+  if(upgrade){
+    const existing=await need('accounts',upgrade,scope)
+    check(id==='tiktok'&&existing.provider===id,'Choose your connected TikTok account')
+  }else await allowAccount(user)
   const state=uid(),verifier=uid()+uid(),redirectUri=base+'/oauth/callback/'+id
-  await save('oauth',{id:digest(state),scope,provider:id,verifier,session:s.id,expires:Date.now()+600000})
-  return {url:String(await api.authUrl({state,redirectUri,verifier}))}
+  await save('oauth',{id:digest(state),scope,provider:id,upgrade,verifier,session:s.id,expires:Date.now()+600000})
+  return {url:String(await api.authUrl({state,redirectUri,verifier,direct:!!upgrade}))}
 }
 async function callback(req,url,id,progress){
   progress.stage='session'
@@ -140,9 +143,13 @@ async function callback(req,url,id,progress){
   const scope=s.projectId
   await need('sessions',s.id)
   const prior=(await all('accounts',scope)).find(a=>a.provider===id&&a.remoteId===String(result.id))
+  if(state.upgrade){
+    check(prior?.id===state.upgrade,'Select the same TikTok account')
+    if(!result.token.direct)throw Object.assign(Error('Missing scope'),{ttStage:'permissions'})
+  }
   if(!prior)await allowAccount(await need('users',s.scope))
   const accountId=prior?.id||uid()
-  await save('accounts',{id:accountId,scope,provider:id,remoteId:String(result.id),name:result.name||id,box:seal(result.token,accountId)})
+  await save('accounts',{id:accountId,scope,provider:id,remoteId:String(result.id),name:result.name||id,direct:id==='tiktok'&&result.token.direct,box:seal(result.token,accountId)})
   await log(scope,'Connected '+provider(id).name)
 }
 async function upload(req,scope){
@@ -197,7 +204,8 @@ async function action(req,res,route,s,user,p,b){
     case 'pause':
       check(typeof b.paused==='boolean')
       await save('projects',{...p,paused:b.paused});await log(scope,b.paused?'Paused deliveries':'Resumed deliveries');return {}
-    case 'connect':return connect(user,s,b.provider)
+    case 'connect':return connect(user,s,b.provider,b.upgrade)
+    case 'tiktok-creator':return tiktokCreator(scope,b.accountId)
     case 'disconnect':{
       const a=await need('accounts',b.accountId,scope)
       await remove('accounts',a.id)
@@ -291,7 +299,7 @@ async function route(req,res){
         const messages={
           session:'Your connection session is no longer valid. Select Connect again in this workspace.',
           consent:'TikTok did not return authorization. Select Connect and allow both permissions.',
-          permissions:'TikTok needs profile and draft upload access. Select Connect and allow both.',
+          permissions:'Allow the requested TikTok permissions, including Direct Post if selected.',
           invalid_client:'TikTok rejected the app credentials. Contact SelaSend support.',
           unauthorized_client:'TikTok has not authorized this app. Contact SelaSend support.',
           invalid_grant:'TikTok rejected the authorization code. Select Connect again.',
@@ -312,9 +320,31 @@ async function route(req,res){
       }
       return redirect(res,'/?error=Channel%20connection%20failed.%20Check%20OAuth%20configuration%20and%20permissions.')}
   }
+  if(['GET','HEAD'].includes(req.method)&&pathname==='/tiktok-media/tiktokaDQiG4Li8oPmB4AOqG8CcK1H3YsO6Eb7.txt')return sendFile(req,res,path.resolve('public',pathname.slice(1)),'text/plain')
+  const videoLink=/^\/tiktok-media\/([A-Za-z0-9_-]{32})\.mp4$/.exec(pathname)
+  if(videoLink&&['GET','HEAD'].includes(req.method)){
+    const link=await need('links',digest(videoLink[1]))
+    check(link.tiktok&&link.expires>Date.now(),'Link expired',410)
+    const m=await need('media',link.mediaId,link.scope)
+    check(m.mime==='video/mp4','Video required')
+    if(!cloud)return sendFile(req,res,path.join(dir,m.id),m.mime)
+    const headers={}
+    if(req.headers.range){
+      check(/^bytes=\d+-\d*$/.test(req.headers.range),'Invalid range',416)
+      headers.Range=req.headers.range
+    }
+    const upstream=await fetch(await signedMedia(m),{method:req.method,headers,redirect:'error'})
+    check([200,206].includes(upstream.status),'Video unavailable',404)
+    res.statusCode=upstream.status
+    res.setHeader('Content-Type','video/mp4')
+    res.setHeader('Accept-Ranges','bytes')
+    for(const key of ['content-length','content-range'])if(upstream.headers.has(key))res.setHeader(key,upstream.headers.get(key))
+    if(req.method==='HEAD')return res.end()
+    return pipeline(upstream.body,res)
+  }
   if(['GET','HEAD'].includes(req.method)&&pathname.startsWith('/shared/')){
     const link=await need('links',pathname.slice(8).split('.')[0])
-    check(link.expires>Date.now(),'Link expired',410)
+    check(!link.tiktok&&link.expires>Date.now(),'Link expired',410)
     const m=await need('media',link.mediaId,link.scope)
     return cloud?redirect(res,await signedMedia(m)):sendFile(req,res,path.join(dir,m.id),m.mime)
   }

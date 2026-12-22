@@ -156,6 +156,26 @@ test('end to end with isolated server, no external network',async t=>{
   await a('tiktok-status',body)
   assert.equal((await read()).status,'published')
   assert.equal((await read()).results.length,1)
+  await a('tiktok-creator',{accountId:creator.id},400)
+  await b('connect',{provider:'tiktok',upgrade:creator.id},400)
+  await b('tiktok-creator',{accountId:creator.id},404)
+  const upgrade=new URL((await a('connect',{provider:'tiktok',upgrade:creator.id})).url).searchParams
+  assert.equal(upgrade.get('scope'),'user.info.basic,video.upload,video.publish')
+  assert.equal(await a.follow(upgrade.get('redirect_uri')+'?code=direct&state='+upgrade.get('state')),'/?connected=tiktok#channels')
+  assert.equal((await a('tiktok-creator',{accountId:creator.id})).max,60)
+  const fresh=await a('draft',{accountIds:[creator.id],text:'Caption',mediaId:media.id})
+  const latest=async()=>(await a('state')).drafts.find(d=>d.id===fresh.id)
+  const approval={draftId:fresh.id,version:(await latest()).version}
+  const direct={privacy:'SELF_ONLY',duration:7,privateAccount:true,branded:false,comment:true,consent:true}
+  for(const change of [{consent:false},{privateAccount:false},{branded:true},{duet:true},{duration:61},{privacy:'PUBLIC_TO_EVERYONE'}]){
+    await a('approve',{...approval,direct:{...direct,...change}},400)
+  }
+  await a('approve',{...approval,direct})
+  await a('approve',{...approval,direct},409)
+  await wait(1800)
+  assert.equal((await latest()).results[0]?.id,'v_pub_url~v2.1234')
+  await a('tiktok-status',{accountId:creator.id,draftId:fresh.id})
+  assert.equal((await latest()).status,'published')
   await a('disconnect',{accountId:creator.id})
  })
  await t.test('key revocation, log out and log in',async()=>{

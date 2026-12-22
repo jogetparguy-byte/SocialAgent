@@ -1,3 +1,4 @@
+import {directInfo} from './tiktok-direct.mjs'
 import {trialFor} from './access.mjs'
 async function available(scope){
   const project=await get('projects',scope)
@@ -38,7 +39,13 @@ export async function connectSandbox(scope){
   await log(scope,'Connected local sandbox')
   return a
 }
-export function viewAccount({id,name,provider}){return {id,name,provider}}
+export function viewAccount({id,name,provider,direct}){return {id,name,provider,...(direct?{direct:true}:{})}}
+export async function tiktokCreator(scope,id){
+  const a=await need('accounts',id,scope)
+  check(a.provider==='tiktok'&&a.direct,'Enable Direct Post on this TikTok channel first.')
+  try{return await providers.tiktok.creator(await tokenFor(a))}
+  catch{check(false,'TikTok creator settings unavailable. Check account access or try again later.',424)}
+}
 export async function agentFor(raw) {
   if(!raw)return null
   const k=await get('keys',digest(raw))
@@ -200,6 +207,13 @@ export async function decision(scope,action,input){
   if(action==='approve'){
     check(d.version===input.version,'Draft changed. Reload and review again.',409)
     for(const id of d.accountIds)await need('accounts',id,scope)
+    if(input.direct!==undefined){
+      check(d.accountIds.length===1&&d.mediaId&&!d.commentId,'Select one TikTok video only')
+      const creator=await tiktokCreator(scope,d.accountIds[0])
+      try{directInfo(input.direct,creator,d.text)}catch(e){check(false,e.message)}
+      const {privacy,duration,comment,duet,stitch,ownBrand,ai,consent,privateAccount,branded}=input.direct
+      d.direct={privacy,duration,comment,duet,stitch,ownBrand,ai,consent,privateAccount,branded}
+    }
     d.scheduledAt=d.scheduledAt||now()
     d.approvedAt=now()
     d.status='scheduled'
@@ -251,9 +265,14 @@ async function dispatch(d,id){
   if(d.mediaId){
     const m=await need('media',d.mediaId,d.scope)
     payload={...payload,mime:m.mime,mediaPath:dir+'/'+m.id}
-    if(cloud){
+    if(a.provider==='tiktok'&&(cloud||d.direct)){
+      const key=uid()
+      await save('links',{id:digest(key),scope:d.scope,mediaId:m.id,tiktok:true,expires:Date.now()+3600000})
+      payload.tiktokUrl=base+'/tiktok-media/'+key+'.mp4'
+      payload.direct=d.direct
+    }else if(cloud){
       const url=await signedMedia(m)
-      if(['youtube','tiktok'].includes(a.provider)){
+      if(a.provider==='youtube'){
         const response=await fetch(url)
         check(response.ok,'Media unavailable')
         payload.mediaPath=await response.blob()

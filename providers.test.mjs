@@ -100,3 +100,20 @@ test('foreign media cannot be synced or used for YouTube replies',async t=>{
   await assert.rejects(providers.youtube.reply(token,'c','Hi'),/belong/)
   await assert.rejects(providers.instagram.comments(token,'abc'),/belong/)
 })
+
+test('TikTok Inbox via verified URL does not request Direct Post',async t=>{
+  const tiktokUrl='https://test.example/tiktok-media/clip.mp4'
+  mock(t,['inbox/video/init/',({body})=>{
+    assert.deepEqual(JSON.parse(body),{source_info:{source:'PULL_FROM_URL',video_url:tiktokUrl}})
+    return {data:{publish_id:'v_inbox_url~v2.123'}}
+  }])
+  const result=await providers.tiktok.publish({accessToken:'demo',direct:true},{tiktokUrl})
+  assert.equal(result.status,'transferring')
+})
+
+test('Direct Post fails closed when creator settings change or permission is missing',async t=>{
+  const post={tiktokUrl:'https://test.example/tiktok-media/clip.mp4',direct:{privacy:'SELF_ONLY'}}
+  await assert.rejects(providers.tiktok.publish({},post),/Connect Direct Post/)
+  mock(t,['creator_info/query/',{data:{privacy_level_options:['PUBLIC_TO_EVERYONE'],creator_nickname:'Test',max_video_post_duration_sec:60}}])
+  await assert.rejects(providers.tiktok.publish({direct:true},post),/not accepting private/)
+})

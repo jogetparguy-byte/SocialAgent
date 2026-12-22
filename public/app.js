@@ -209,7 +209,8 @@ function post(d){
   </div>${action('review',d.status==='pending'?'Review':'Details','review',d.id)}</article>`
 }
 function channelRow(a,compact){
-  return `<div class="channel">${logo(a.provider)}<div class="truncate">${esc(provider(a.provider)?.name||a.provider)}<small>${esc(a.name)}${a.provider==='tiktok'?' · Inbox drafts':''}</small></div>
+  return `<div class="channel">${logo(a.provider)}<div class="truncate">${esc(provider(a.provider)?.name||a.provider)}<small>${esc(a.name)}${a.provider==='tiktok'?(a.direct?' · Inbox + private posts':' · Inbox drafts'):''}</small></div>
+    ${!compact&&a.provider==='tiktok'&&!a.direct?action('enable-direct','Enable Direct Post','review',a.id):''}
     ${compact?icon('check-circle'):action('disconnect','Disconnect','review',a.id)}</div>`
 }
 function activity(compact=false){
@@ -297,7 +298,7 @@ function hint(){
     providers.includes('pinterest')?'Pinterest needs a JPEG and board ID.':'',
     providers.includes('reddit')?'Reddit needs a title and subreddit. Text only.':'',
     providers.includes('bluesky')?'Bluesky posts are text only.':'',
-    providers.includes('tiktok')?'TikTok receives an MP4 draft. Finish posting and enter the caption in TikTok.':'',
+    providers.includes('tiktok')?'Choose Inbox or private Direct Post during review. Direct Post requires one TikTok channel.':'',
     providers.some(p=>['x','facebook','linkedin'].includes(p))?'X, Facebook and LinkedIn support text only. Facebook and LinkedIn posts are public.':'',
     providers.includes('sandbox')?'Sandbox saves posts locally.':''
   ].filter(Boolean).join(' ')
@@ -332,7 +333,40 @@ function recovery(d){
     <label class="check"><input type="checkbox" required name="checked">I checked the selected channels for duplicates.</label>
     ${confirmBtn('Create recovery draft')}</form>`
 }
+async function directReview(d){
+  const media=state.media.find(m=>m.id===d.mediaId)
+  const creator=await api('tiktok-creator',{accountId:d.accountIds[0]})
+  if(!modal.open||modal.dataset.draftId!==d.id)return
+  const scheduled=d.scheduledAt&&Date.parse(d.scheduledAt)>Date.now()
+  show('Post to TikTok',`<form class="stack" data-form="direct" data-id="${esc(d.id)}">
+    <strong>${esc(creator.nickname)} · @${esc(creator.username)}</strong>
+    <small>Sandbox · Requires a private TikTok account. Maximum ${creator.max} seconds.</small>
+    ${mediaTag(media)}
+    <div class="body-text">${esc(d.text)}</div>
+    ${action('edit','Edit caption or video','review',d.id)}
+    <label>Who can see this post?
+      <select name="privacy" required><option value="">Select visibility</option><option value="SELF_ONLY">Only me</option></select>
+    </label>
+    <div>Allow interactions</div>
+    ${['comment','duet','stitch'].map(key=>`<label class="check"><input type="checkbox" name="${key}" ${creator[key]?'':'disabled'}>${({comment:'Comments',duet:'Duet',stitch:'Stitch'})[key]}${creator[key]?'':' · Disabled by TikTok'}</label>`).join('')}
+    <label class="check"><input type="checkbox" name="ai">Label as AI-generated</label>
+    <label class="check"><input type="checkbox" name="disclose">Promotes a brand, product or service</label>
+    <div id="disclosure" hidden>
+      <label class="check"><input type="checkbox" name="ownBrand">Your brand · Labeled “Promotional content”</label>
+      <label class="check"><input type="checkbox" disabled>Branded content · Paid partnerships cannot be private</label>
+    </div>
+    <label class="check"><input type="checkbox" name="privateAccount" required>My TikTok account is private.</label>
+    <label class="check"><input type="checkbox" name="consent" required>I authorize SelaSend to send this video and caption to TikTok.</label>
+    <p>By posting, you agree to TikTok’s <a href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en" target="_blank" rel="noopener">Music Usage Confirmation</a>.</p>
+    <small>${scheduled?'Scheduled for '+date(d.scheduledAt):'Queued on approval'}. Processing may take a few minutes. Check Post history for confirmation.</small>
+    ${err}<div class="buttons">${action('review','Back','review',d.id)}<button type="submit" class="primary">${scheduled?'Schedule private post':'Post privately'}</button></div>
+  </form>`)
+  modal.dataset.reviewVersion=d.version
+  modal.dataset.max=creator.max
+}
 function review(d){
+  const onlyTT=d.accountIds.length===1&&account(d.accountIds[0])?.provider==='tiktok'&&!d.commentId
+  const tt=onlyTT&&account(d.accountIds[0])
   const media=state.media.find(m=>m.id===d.mediaId)
   const pending=d.status==='pending'
   const overdue=d.scheduledAt && Date.parse(d.scheduledAt)<=Date.now()
@@ -351,13 +385,13 @@ function review(d){
     ${d.finishedAt?`<small>Delivery attempt finished · ${date(d.finishedAt)}</small>`:''}
     ${d.commentId?`<blockquote>Reply to ${esc(d.commentText||d.commentId)}</blockquote>`:''}
     ${d.title?`<h3>${esc(d.title)}</h3>`:''}<div class="body-text">${esc(d.text)}</div>
-    ${d.accountIds.some(id=>account(id)?.provider==='tiktok')?action('copy-caption','Copy caption','review',d.id):''}
+    ${!d.direct&&d.accountIds.some(id=>account(id)?.provider==='tiktok')?action('copy-caption','Copy caption','review',d.id):''}
     ${d.boardId?`<p>Pinterest board · ${esc(d.boardId)}</p>`:''}
     ${d.subreddit?`<p>Reddit · r/${esc(d.subreddit)}</p>`:''}
     ${media?mediaTag(media):d.mediaId?'<p>Attachment unavailable.</p>':''}
     ${d.accountIds.map(id=>{
       const p=account(id)?.provider
-      const note=p==='sandbox'?'Local simulation only':d.commentId?'Visible reply':p==='tiktok'?'Video draft only. Add caption and finish in TikTok.':p==='youtube'?'YouTube visibility · '+d.privacy:['linkedin','facebook'].includes(p)?'Public post':'Normal account audience'
+      const note=p==='sandbox'?'Local simulation only':d.commentId?'Visible reply':p==='tiktok'?(d.direct?'Direct Post · Only me':pending&&onlyTT?'Choose a delivery method below.':'Open TikTok on your phone, go to Inbox and tap the upload notification to finish posting.'):p==='youtube'?'YouTube visibility · '+d.privacy:['linkedin','facebook'].includes(p)?'Public post':'Normal account audience'
       return `<div class="destination">${logo(p)} ${esc(label(id))} ${esc(note)}</div>`
     }).join('')}
     <strong>${d.scheduledAt?(pending?'Requested time · ':d.status==='scheduled'?'Scheduled for ':'Requested time · ')+date(d.scheduledAt):pending?'Send after approval':''}</strong>
@@ -367,7 +401,8 @@ function review(d){
     <div class="buttons">
       ${pending?`${action('reject','Reject','danger',d.id)}
       ${!d.commentId?action('edit','Edit','review',d.id):''}
-      ${action('approve',d.scheduledAt&&!overdue?'Approve schedule':'Approve and send','primary',d.id)}`:''}
+      ${onlyTT?(tt.direct?action('direct-review','Direct Post · Private','review',d.id):action('enable-direct','Enable Direct Post','review',tt.id)):''}
+      ${action('approve',onlyTT?(d.scheduledAt&&!overdue?'Schedule Inbox draft':'Send to TikTok Inbox'):d.scheduledAt&&!overdue?'Approve schedule':'Approve and send','primary',d.id)}`:''}
       ${d.status==='scheduled'?action('cancel','Cancel schedule','danger',d.id):''}
     </div></div>`)
   modal.dataset.draftId=d.id
@@ -587,7 +622,7 @@ async function update(operation,body){
     tab='pending'
     history.replaceState(null,'','#approvals')
   }
-  if(operation==='approve' && draft(body.draftId)?.scheduledAt)tab='all'
+  if(operation==='approve')tab='all'
   await refresh()
   if(operation==='retry')return review(draft(data.id))
   if(['draft','edit'].includes(operation)&&body.scheduledAt&&draft(data.id)?.status==='pending')return review(draft(data.id))
@@ -629,6 +664,8 @@ async function click(el){
     }
     case 'google-link':return update(type,{})
     case 'demo':case 'logout':loginMode='login';return update(type,{})
+    case 'enable-direct':return update('connect',{provider:'tiktok',upgrade:id})
+    case 'direct-review':return directReview(draft(id))
     case 'connect':return update(type,{provider:id})
     case 'billing':return update(type,id?{plan:id}:{})
     case 'switch':return update(type,{projectId:id})
@@ -667,6 +704,16 @@ async function send(form){
   const {form:type,id}=form.dataset
   const data=new FormData(form),body=Object.fromEntries(data)
 
+  if(type==='direct'){
+    const duration=form.querySelector('video').duration
+    if(!Number.isFinite(duration)||duration<=0)throw Error('Wait for the video preview to load, then try again.')
+    if(duration>Number(modal.dataset.max))throw Error('Video exceeds the TikTok duration limit.')
+    if(body.disclose&&!body.ownBrand)throw Error('Select Your brand. Paid partnerships cannot be private.')
+    const direct={duration,privacy:body.privacy,privateAccount:!!body.privateAccount,consent:!!body.consent,
+      ai:!!body.ai,ownBrand:!!(body.disclose&&body.ownBrand),branded:false,
+      comment:!!body.comment,duet:!!body.duet,stitch:!!body.stitch}
+    return update('approve',{draftId:id,version:modal.dataset.reviewVersion,direct})
+  }
   if(type==='feedback'){await api(type,body);modal.close();notify('Thank you for your feedback');return}
   if(type==='upload'){
     await api(type,body.upload,true)
@@ -739,6 +786,7 @@ document.addEventListener('click',e=>{
 document.addEventListener('submit',e=>{if(e.target.dataset.form){e.preventDefault();run(()=>send(e.target))}})
 document.addEventListener('change',e=>{
   const el=e.target
+  if(el.name==='disclose')el.form.querySelector('#disclosure').hidden=!el.checked
   if(el.name==='published'){
     const [accountId,postId]=el.value?JSON.parse(el.value):[el.form.elements.accountId.value,'']
     el.form.elements.accountId.value=accountId

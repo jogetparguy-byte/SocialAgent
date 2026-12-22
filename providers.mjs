@@ -1,3 +1,4 @@
+import {creatorSettings,directInfo} from './tiktok-direct.mjs'
 // Server-only provider boundary. Return stable external IDs and never forward upstream error bodies.
 import { createHash } from 'node:crypto'
 import { openAsBlob } from 'node:fs'
@@ -147,6 +148,7 @@ async function ttToken(fields,old) {
     throw Object.assign(Error('TikTok authorization rejected'),{ttReason})
   }
   const token = grant(data,old,ttScopes)
+  token.direct=String(data.scope??'').split(/[,\s]+/).includes('video.publish')
   if (!token.refreshToken || (old && data.open_id && data.open_id !== old.id)) throw Error('Invalid TikTok grant. Reconnect this channel.')
   return token
 }
@@ -157,7 +159,7 @@ function tikTokPublishId(id) {
 const tiktok = {
   name:'TikTok', configured:Boolean(tt.client_key && tt.client_secret), capabilities:['post'],
   authUrl(options) {
-    return authUrl('https://www.tiktok.com/v2/auth/authorize/',options,{client_key:tt.client_key,scope:ttScopes.join(',')})
+    return authUrl('https://www.tiktok.com/v2/auth/authorize/',options,{client_key:tt.client_key,scope:(options.direct?[...ttScopes,'video.publish']:ttScopes).join(',')})
   },
   async exchange({code,redirectUri}) {
     let stage='token'
@@ -177,6 +179,11 @@ const tiktok = {
   refresh(token) {
     return ttToken({refresh_token:token.refreshToken,grant_type:'refresh_token'},token)
   },
+  async creator(token){
+    if(!token.direct)throw Error('Connect Direct Post first.')
+    const result=await api(ttApi+'post/publish/creator_info/query/',json({}),token)
+    return creatorSettings(result.data)
+  },
   async status(token,id) {
     const response = await api(ttApi+'post/publish/status/fetch/',json({publish_id:tikTokPublishId(id)}),token)
     switch (response.data.status) {
@@ -189,6 +196,16 @@ const tiktok = {
     }
   },
   async publish(token,post) {
+    if(post.direct||post.tiktokUrl){
+      if(!post.tiktokUrl)throw Error('A verified video URL is required.')
+      const body={source_info:{source:'PULL_FROM_URL',video_url:post.tiktokUrl}}
+      if(post.direct)body.post_info=directInfo(post.direct,await tiktok.creator(token),post.text)
+      const endpoint=post.direct?'video/init/':'inbox/video/init/'
+      const init=await api(ttApi+'post/publish/'+endpoint,json(body),token)
+      const id=tikTokPublishId(init.data.publish_id)
+      await post.onInitialized?.(id)
+      return {id,url:null,status:'transferring'}
+    }
     const file = await video(post)
     const chunk = Math.min(file.size,16*1024*1024)
     // TikTok requires floor division. The final chunk also contains the remainder.

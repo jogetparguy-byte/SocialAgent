@@ -8,7 +8,7 @@ Use the exact public HTTPS origin of your deployment as `BASE_URL`. Register eac
 | --- | --- | --- | --- |
 | YouTube | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | `/oauth/callback/youtube` | `https://www.googleapis.com/auth/youtube.force-ssl` |
 | Instagram Login | `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET` | `/oauth/callback/instagram` | `instagram_business_basic`, `instagram_business_content_publish`, `instagram_business_manage_comments` |
-| TikTok | `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET` | `/oauth/callback/tiktok` | `user.info.basic`, `video.upload` |
+| TikTok | `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET` | `/oauth/callback/tiktok` | `user.info.basic`, `video.upload`, optional `video.publish` |
 | Threads | `THREADS_APP_ID`, `THREADS_APP_SECRET` | `/oauth/callback/threads` | `threads_basic`, `threads_content_publish`, `threads_read_replies`, `threads_manage_replies`, `threads_manage_insights` |
 
 ## Publishing limits
@@ -17,7 +17,7 @@ Use the exact public HTTPS origin of your deployment as `BASE_URL`. Register eac
 - **Instagram**. Set up the [Instagram API with Instagram Login](https://www.postman.com/meta/instagram/documentation/6yqw8pt/instagram-api) for a Professional account. Use Instagram app credentials. API version defaults to v25.0 and can be changed with `INSTAGRAM_API_VERSION`. A single JPEG is a feed post. A single MP4 becomes a Reel. Counters cover likes and comments where visible.
 - **Threads**. Create a [Threads API app](https://www.postman.com/meta/threads/documentation/dht3nzz/threads-api). Text posts, one JPEG or one MP4, text replies and insights are supported. Verify granted permissions with the app tester.
 - **Both Meta apps**. Posts use the account's normal audience. For media, Meta must fetch an externally accessible HTTPS URL without browser cookies. A localhost server cannot host those uploads. Use a short-lived signed link valid throughout staging. Verify cross-account access is blocked. The adapter polls for up to two minutes and only publishes a finished container. Up to 50 top-level comments or replies are read per sync. Expired long-lived grants require reconnection.
-- **TikTok**. Enable Login Kit and the [Content Posting API inbox upload](https://developers.tiktok.com/docs/en/content-posting-api-reference-upload-video). Uploads send an MP4 draft to TikTok. The account owner must finish the caption, settings and publication in TikTok. A successful transfer is not a published post. No direct posting, comment access or statistics are requested. Preserve the [latest rotated refresh token](https://developers.tiktok.com/docs/en/oauth-refresh-a-user-access-token).
+- **TikTok**. Connect grants Inbox access. Enable Direct Post separately for an existing channel and authorize the same creator. Review a single TikTok video to choose Inbox or private Direct Post. Unaudited testing requires a private creator account and SELF_ONLY. Public publishing is disabled. Cloud delivery uses PULL_FROM_URL. Verify BASE_URL/tiktok-media/ with TikTok before enabling delivery on a new host. The URL is a temporary bearer link valid for one hour. Keep its full path out of logs. Check TikTok status in post details before retrying.
 
 Grant checks reject explicit partial permission lists. If the provider omits a list, operation-specific permissions are confirmed only by actual API calls. Reconnect on revocation. When a network error occurs, check the provider before repeating an upload or reply. An uncertain response may mean the remote action succeeded.
 
